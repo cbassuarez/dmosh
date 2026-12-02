@@ -1,6 +1,8 @@
 # dmosh
 
-a simple, effective way to datamosh video clips. 
+dmosh is a free online video datamosher with open-source desktop software for creating melting glitches and transitions.
+
+[Open the free browser datamosher](https://dmosh.com/) · [About dmosh and how to use it](https://dmosh.com/about/)
 
 [![Release](https://img.shields.io/github/v/release/cbassuarez/dmosh?style=flat-square&color=ff5135)](https://github.com/cbassuarez/dmosh/releases/latest)
 [![CI and Deploy](https://github.com/cbassuarez/dmosh/actions/workflows/ci.yml/badge.svg)](https://github.com/cbassuarez/dmosh/actions/workflows/ci.yml)
@@ -20,9 +22,9 @@ server-side "heavy mode" would plug in.
 
 ## Release
 
-Current release: [v0.2.0](https://github.com/cbassuarez/dmosh/releases/latest).
+Current release: [v0.2.1](https://github.com/cbassuarez/dmosh/releases/tag/v0.2.1).
 
-v0.2.0 adds the **native desktop app** (Tauri + a Rust engine, with an ffmpeg
+v0.2.0 added the **native desktop app** (Tauri + a Rust engine, with an ffmpeg
 sidecar and trial/license gating), a refined light-theme UI with a real-time
 effect preview, technical effect names, a mosh-range scrubber, keep-audio, and an
 auto-updating release badge. See [CHANGELOG.md](CHANGELOG.md) for full notes.
@@ -65,10 +67,9 @@ npm run tauri:build     # → src-tauri/target/release/bundle/
 
 ### Paid - prebuilt download
 
-Don't want to install a toolchain? **[Buy a prebuilt build](https://dmosh.com/buy)** —
-signed, auto-updating, ready to run. It starts as a free trial; after
-that you paste in a license key to keep going. Paying just saves you the build
-step and funds development.
+Don't want to install a toolchain? **[Buy the prebuilt desktop app](https://dmosh.com/buy/)**.
+It starts with a 10-mosh trial; a one-time license key unlocks continued use.
+Paying saves the build step and funds development.
 
 ---
 
