@@ -1,26 +1,73 @@
 import { activeBackend } from './backend'
 import type { MoshOptions, MoshProgress } from './datamosh'
 
-// ffmpeg.wasm and the preview renderer share process-wide resources. Serializing
-// requests prevents a live preview from racing the final export or another
-// preview render.
-let backendQueue: Promise<void> = Promise.resolve()
+interface Job {
+  inputs: File[]
+  options: MoshOptions
+  onProgress?: MoshProgress
+  signal?: AbortSignal
+  resolve: (blob: Blob) => void
+  reject: (error: unknown) => void
+  unsubscribe: () => void
+}
 
-export async function processMoshQueued(
+// The worker has process-wide resources. A cancelled browser preview can stop
+// its worker, but retains ownership until its backend and cleanup settle.
+// Native/server work may finish instead; queued obsolete work is always removed.
+const pending: Job[] = []
+let running = false
+
+function abortError(): DOMException {
+  return new DOMException('Render cancelled', 'AbortError')
+}
+
+function drain(): void {
+  if (running) return
+  const job = pending.shift()
+  if (!job) return
+  running = true
+
+  void (async () => {
+    try {
+      if (job.signal?.aborted) throw abortError()
+      const blob = await activeBackend.process(job.inputs, job.options, (ratio, phase) => {
+        if (!job.signal?.aborted) job.onProgress?.(ratio, phase)
+      }, job.signal)
+      if (job.signal?.aborted) throw abortError()
+      job.resolve(blob)
+    } catch (error) {
+      job.reject(error)
+    } finally {
+      job.unsubscribe()
+      running = false
+      drain()
+    }
+  })()
+}
+
+export function processMoshQueued(
   inputs: File[],
   options: MoshOptions,
   onProgress?: MoshProgress,
+  signal?: AbortSignal,
 ): Promise<Blob> {
-  const previous = backendQueue.catch(() => {})
-  let release: () => void = () => {}
-  backendQueue = new Promise<void>((resolve) => {
-    release = resolve
-  })
+  if (signal?.aborted) return Promise.reject(abortError())
 
-  await previous
-  try {
-    return await activeBackend.process(inputs, options, onProgress)
-  } finally {
-    release()
-  }
+  return new Promise<Blob>((resolve, reject) => {
+    const job: Job = { inputs, options, onProgress, signal, resolve, reject, unsubscribe: () => {} }
+    const abort = () => {
+      const index = pending.indexOf(job)
+      if (index !== -1) pending.splice(index, 1)
+      // Let callers stop waiting immediately, while drain retains ownership of
+      // an active backend until its actual completion.
+      reject(abortError())
+      job.unsubscribe()
+    }
+    if (signal) {
+      signal.addEventListener('abort', abort, { once: true })
+      job.unsubscribe = () => signal.removeEventListener('abort', abort)
+    }
+    pending.push(job)
+    drain()
+  })
 }

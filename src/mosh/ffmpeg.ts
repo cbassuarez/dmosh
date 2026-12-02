@@ -2,17 +2,22 @@ import { FFmpeg } from '@ffmpeg/ffmpeg'
 import { toBlobURL } from '@ffmpeg/util'
 
 // Singleton ffmpeg.wasm instance. We self-host the single-thread core under
-// public/ffmpeg (see scripts/copy-ffmpeg-core.mjs) so it works offline and on
-// GitHub Pages under the /dmosh/ base path with no CDN and no COOP/COEP headers.
-
-let instance: FFmpeg | null = null
-let loadPromise: Promise<FFmpeg> | null = null
-
-// import.meta.env.BASE_URL is "/" in dev and "/dmosh/" in the Pages build.
+// public/ffmpeg so it works offline and under the Pages base path.
+interface WorkerState {
+  ff: FFmpeg
+  loading: Promise<FFmpeg> | null
+  terminated: boolean
+}
+interface JobScope {
+  worker: WorkerState | null
+  signal?: AbortSignal
+}
+let currentWorker: WorkerState | null = null
+let activeJob: JobScope | null = null
+let coreURLs: Promise<{ coreURL: string; wasmURL: string }> | null = null
 const coreBase = `${import.meta.env.BASE_URL}ffmpeg`
 
 export type LogHandler = (message: string) => void
-
 const logHandlers = new Set<LogHandler>()
 
 /** Subscribe to ffmpeg's stderr/stdout log lines. Returns an unsubscribe fn. */
@@ -21,33 +26,93 @@ export function onFfmpegLog(handler: LogHandler): () => void {
   return () => logHandlers.delete(handler)
 }
 
-/** Load (once) and return the shared ffmpeg instance. */
-export async function getFFmpeg(): Promise<FFmpeg> {
-  if (instance) return instance
-  if (loadPromise) return loadPromise
+function abortError(): DOMException {
+  return new DOMException('Preview cancelled', 'AbortError')
+}
 
-  loadPromise = (async () => {
-    const ff = new FFmpeg()
-    ff.on('log', ({ message }) => {
-      if (import.meta.env.DEV) console.debug('[ffmpeg]', message)
-      for (const h of logHandlers) h(message)
-    })
-    await ff.load({
-      coreURL: await toBlobURL(`${coreBase}/ffmpeg-core.js`, 'text/javascript'),
-      wasmURL: await toBlobURL(`${coreBase}/ffmpeg-core.wasm`, 'application/wasm'),
-    })
-    instance = ff
-    return ff
-  })()
-
-  return loadPromise
+function loadCoreURLs(): Promise<{ coreURL: string; wasmURL: string }> {
+  // These two immutable resources can be reused after terminating a worker.
+  // Keeping one pair also avoids accumulating new Blob URLs on every edit.
+  coreURLs ??= Promise.all([
+    toBlobURL(`${coreBase}/ffmpeg-core.js`, 'text/javascript'),
+    toBlobURL(`${coreBase}/ffmpeg-core.wasm`, 'application/wasm'),
+  ]).then(([coreURL, wasmURL]) => ({ coreURL, wasmURL })).catch((error) => {
+    coreURLs = null
+    throw error
+  })
+  return coreURLs
 }
 
 /**
- * Subscribe to ffmpeg's per-run progress (0..1). The instance reuses a single
- * progress handler, so callers should subscribe around one exec and unsubscribe
- * after. Returns an unsubscribe fn.
+ * Own browser FFmpeg work until all its cleanup settles. processQueue provides
+ * serialization; a scope never outlives its render. Only previews receive an
+ * abort listener. An export, native invocation, or later job cannot be killed
+ * by a previous preview's signal.
  */
+export async function withFfmpegJob<T>(
+  options: { preview?: boolean; signal?: AbortSignal },
+  render: () => Promise<T>,
+): Promise<T> {
+  if (activeJob) throw new Error('A browser render is already running.')
+  const scope: JobScope = { worker: null, signal: options.preview ? options.signal : undefined }
+  activeJob = scope
+  const abort = () => {
+    const worker = scope.worker
+    if (activeJob !== scope || !worker || currentWorker !== worker) return
+    worker.terminated = true
+    currentWorker = null
+    // terminate() rejects every pending worker API promise. Subsequent file
+    // cleanup rejects immediately and is caught by the renderer's finally.
+    worker.ff.terminate()
+  }
+  scope.signal?.addEventListener('abort', abort, { once: true })
+  try {
+    if (scope.signal?.aborted) throw abortError()
+    const result = await render()
+    if (scope.signal?.aborted) throw abortError()
+    return result
+  } catch (error) {
+    if (scope.signal?.aborted) throw abortError()
+    throw error
+  } finally {
+    scope.signal?.removeEventListener('abort', abort)
+    if (activeJob === scope) activeJob = null
+  }
+}
+
+/** Load (once per worker generation) and return the shared FFmpeg instance. */
+export async function getFFmpeg(): Promise<FFmpeg> {
+  const scope = activeJob
+  if (scope?.signal?.aborted) throw abortError()
+  if (!currentWorker) currentWorker = { ff: new FFmpeg(), loading: null, terminated: false }
+  const worker = currentWorker
+  if (scope) scope.worker = worker
+  if (!worker.loading) {
+    worker.ff.on('log', ({ message }) => {
+      if (import.meta.env.DEV) console.debug('[ffmpeg]', message)
+      for (const handler of logHandlers) handler(message)
+    })
+    worker.loading = (async () => {
+      const urls = await loadCoreURLs()
+      // Cancellation may arrive while resource URLs are still being fetched.
+      // Do not recreate the terminated worker when those fetches complete.
+      if (worker.terminated) throw abortError()
+      await worker.ff.load(urls)
+      if (worker.terminated) throw abortError()
+      return worker.ff
+    })().catch((error) => {
+      if (currentWorker === worker) currentWorker = null
+      worker.terminated = true
+      worker.ff.terminate()
+      throw error
+    })
+  }
+  const ff = await worker.loading
+  if (scope?.signal?.aborted || worker.terminated) throw abortError()
+  return ff
+}
+
+/** Subscribe around one command, then unsubscribe before starting another. */
 export function onFfmpegProgress(
   ff: FFmpeg,
   handler: (ratio: number) => void,

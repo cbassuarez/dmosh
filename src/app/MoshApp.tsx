@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Download, RotateCcw, Dices, AlertTriangle, X, Github, Info, Heart } from 'lucide-react'
 import { EFFECTS_WITHOUT_INTENSITY, type MoshEffect, type Range } from '../mosh/datamosh'
 import EffectPreview from './EffectPreview'
+import ClipSection from './ClipSection'
+import TakeComparison from './TakeComparison'
+import { describeMedia, formatTime, inspectMedia, type MediaInfo } from './mediaInfo'
+import { snapshotRecipe, takeFilename, type Take } from './takes'
 import StartModal from './StartModal'
 import { processMoshQueued } from '../mosh/processQueue'
 import { getLicenseStatus, activateLicense, type LicenseStatus } from '../mosh/license'
 import { useLatestRelease } from './useLatestRelease'
 
 type Status = 'idle' | 'working' | 'done' | 'error'
-type View = 'preview' | 'a' | 'b' | 'output'
+type View = 'preview' | 'a' | 'b' | 'output' | 'kept' | 'compare'
 
 interface EffectDef {
   id: MoshEffect
@@ -81,7 +85,7 @@ export default function MoshApp() {
   const [intensity, setIntensity] = useState(0.7)
   const [range, setRange] = useState<Range>({ start: 0, end: 1 })
   const [seed, setSeed] = useState(0x6d6f7368)
-  const [keepAudio, setKeepAudio] = useState(false)
+  const [keepAudio, setKeepAudio] = useState(true)
   const [dropI, setDropI] = useState(true)
   const [dropP, setDropP] = useState(false)
   const [repeat, setRepeat] = useState(4)
@@ -91,8 +95,23 @@ export default function MoshApp() {
   const [progress, setProgress] = useState(0)
   const [phase, setPhase] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [resultUrl, setResultUrl] = useState<string | null>(null)
+  const [currentTake, setCurrentTake] = useState<Take | null>(null)
+  const currentTakeRef = useRef<Take | null>(null)
+  currentTakeRef.current = currentTake
+  const [keptTake, setKeptTake] = useState<Take | null>(null)
   const [view, setView] = useState<View>('preview')
+  const [sourceInfo, setSourceInfo] = useState<MediaInfo | null>(null)
+  const [trim, setTrim] = useState<{ start: number; end: number } | null>(null)
+  const sourceVideoRef = useRef<HTMLVideoElement>(null)
+  const sourceSeekRef = useRef<number | null>(null)
+  const takeNumber = useRef(0)
+  const takeUrls = useRef(new Set<string>())
+  const mounted = useRef(true)
+  const selectedTake = view === 'kept' ? keptTake : currentTake
+  const resultUrl = selectedTake?.url ?? null
+  const resultSaved = selectedTake?.saved ?? false
+  const [saving, setSaving] = useState(false)
+  const activityRef = useRef({ working: false, saving: false })
   const [license, setLicense] = useState<LicenseStatus>({ mode: 'unlocked', remaining: 0 })
   const [licenseKey, setLicenseKey] = useState('')
   const [activateError, setActivateError] = useState<string | null>(null)
@@ -105,12 +124,12 @@ export default function MoshApp() {
       return true
     }
   })
-  const sourceButtonRef = useRef<HTMLButtonElement>(null)
+  const sourcePickerRef = useRef<HTMLInputElement>(null)
 
   const closeStart = useCallback(() => {
     try { localStorage.setItem(STARTED_KEY, '1') } catch { /* Storage may be disabled. */ }
     setStartOpen(false)
-    requestAnimationFrame(() => sourceButtonRef.current?.focus())
+    requestAnimationFrame(() => sourcePickerRef.current?.focus())
   }, [])
 
   useEffect(() => {
@@ -125,12 +144,49 @@ export default function MoshApp() {
   const isRandomized = RANDOMIZED.has(effect)
   const ready = clipA != null && (!needsTwo || clipB != null)
   const working = status === 'working'
+  const controlsDisabled = working || saving
 
   const urlA = useMemo(() => (clipA ? URL.createObjectURL(clipA) : null), [clipA])
   const urlB = useMemo(() => (clipB ? URL.createObjectURL(clipB) : null), [clipB])
   useEffect(() => () => void (urlA && URL.revokeObjectURL(urlA)), [urlA])
   useEffect(() => () => void (urlB && URL.revokeObjectURL(urlB)), [urlB])
-  useEffect(() => () => void (resultUrl && URL.revokeObjectURL(resultUrl)), [resultUrl])
+  useEffect(() => {
+    const live = new Set([currentTake?.url, keptTake?.url].filter((url): url is string => !!url))
+    for (const url of takeUrls.current) if (!live.has(url)) URL.revokeObjectURL(url)
+    takeUrls.current = live
+  }, [currentTake?.url, keptTake?.url])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      for (const url of takeUrls.current) URL.revokeObjectURL(url)
+      takeUrls.current.clear()
+    }
+  }, [])
+  useEffect(() => {
+    let cancelled = false
+    setSourceInfo(null)
+    setTrim(null)
+    setView('preview')
+    if (clipA) void inspectMedia(clipA).then((info) => {
+      if (!cancelled) {
+        setSourceInfo(info)
+        if (info) setTrim({ start: 0, end: info.duration })
+      }
+    })
+    return () => { cancelled = true }
+  }, [clipA])
+
+  const selectedTrim = !needsTwo && trim && sourceInfo && (trim.start > 0.005 || trim.end < sourceInfo.duration - 0.005)
+    ? trim : undefined
+  const seekSource = (seconds: number) => {
+    sourceSeekRef.current = seconds
+    setView('a')
+    requestAnimationFrame(() => {
+      const video = sourceVideoRef.current
+      if (video && video.readyState >= 1) { video.currentTime = seconds; video.pause(); sourceSeekRef.current = null }
+    })
+  }
 
   const toggleDropI = () => setDropI((v) => (v && !dropP ? v : !v))
   const toggleDropP = () => setDropP((v) => (v && !dropI ? v : !v))
@@ -140,26 +196,34 @@ export default function MoshApp() {
 
   const run = useCallback(
     async (runSeed: number) => {
-      if (!clipA || (needsTwo && !clipB)) return
+      if (!clipA || (needsTwo && !clipB) || activityRef.current.working || activityRef.current.saving) return
+      activityRef.current.working = true
       setStatus('working')
       setError(null)
       setProgress(0)
       setPhase('warming up')
-      if (resultUrl) {
-        URL.revokeObjectURL(resultUrl)
-        setResultUrl(null)
-      }
       try {
         const inputs = needsTwo ? [clipA, clipB!] : [clipA]
+        const recipe = snapshotRecipe({ effect, intensity, seed: runSeed, keepAudio, range: needsTwo ? undefined : range, trim: selectedTrim, dropI, dropP, repeat })
         const blob = await processMoshQueued(
           inputs,
-          { effect, intensity, seed: runSeed, keepAudio, range: needsTwo ? undefined : range, dropI, dropP, repeat },
+          recipe,
           (r, p) => {
             setProgress(r)
             setPhase(p.toLowerCase())
           },
         )
-        setResultUrl(URL.createObjectURL(blob))
+        if (!mounted.current) return
+        const id = ++takeNumber.current
+        const take: Take = { id, url: URL.createObjectURL(blob), recipe, sourceName: clipA.name, filename: takeFilename(effect, id), info: null, saved: false }
+        const previousTake = currentTakeRef.current
+        setKeptTake((value) => value ?? previousTake)
+        setCurrentTake(take)
+        void inspectMedia(blob).then((info) => {
+          if (!mounted.current) return
+          setCurrentTake((value) => value?.id === id ? { ...value, info } : value)
+          setKeptTake((value) => value?.id === id ? { ...value, info } : value)
+        })
         setStatus('done')
         void getLicenseStatus().then(setLicense) // trial count may have ticked
         setView('output')
@@ -167,9 +231,11 @@ export default function MoshApp() {
         console.error('[dmosh] mosh failed:', err)
         setError(err instanceof Error ? err.message : 'something broke mid-mosh')
         setStatus('error')
+      } finally {
+        activityRef.current.working = false
       }
     },
-    [clipA, clipB, needsTwo, effect, intensity, keepAudio, range, dropI, dropP, repeat, resultUrl],
+    [clipA, clipB, needsTwo, effect, intensity, keepAudio, range, selectedTrim, dropI, dropP, repeat],
   )
 
   const vary = useCallback(() => {
@@ -180,48 +246,58 @@ export default function MoshApp() {
 
   // Desktop: write the result to a path the user chooses (native Save dialog).
   const saveResult = useCallback(async () => {
-    if (!resultUrl) return
-    const { save } = await import('@tauri-apps/plugin-dialog')
-    const path = await save({
-      defaultPath: `dmosh-${effect}.mp4`,
-      filters: [{ name: 'Video', extensions: ['mp4'] }],
-    })
-    if (!path) return
-    const bytes = new Uint8Array(await (await fetch(resultUrl)).arrayBuffer())
-    const { invoke } = await import('@tauri-apps/api/core')
-    await invoke('write_file', { path, data: bytes })
-  }, [resultUrl, effect])
+    if (!selectedTake || activityRef.current.saving || activityRef.current.working) return
+    const take = selectedTake
+    activityRef.current.saving = true
+    setSaving(true)
+    try {
+      const { save } = await import('@tauri-apps/plugin-dialog')
+      const path = await save({
+        defaultPath: take.filename,
+        filters: [{ name: 'Video', extensions: ['mp4'] }],
+      })
+      if (!path) return
+      const bytes = new Uint8Array(await (await fetch(take.url)).arrayBuffer())
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('write_file', { path, data: bytes })
+      setCurrentTake((value) => value?.id === take.id ? { ...value, saved: true } : value)
+      setKeptTake((value) => value?.id === take.id ? { ...value, saved: true } : value)
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save your result. Try again.')
+    } finally {
+      activityRef.current.saving = false
+      setSaving(false)
+    }
+  }, [selectedTake])
 
   const clearResult = useCallback(() => {
-    if (resultUrl) URL.revokeObjectURL(resultUrl)
-    setResultUrl(null)
+    if (activityRef.current.saving || activityRef.current.working) return
+    const remainingCurrent = currentTake?.id === selectedTake?.id ? null : currentTake
+    const remainingKept = keptTake?.id === selectedTake?.id ? null : keptTake
+    setCurrentTake(remainingCurrent)
+    setKeptTake(remainingKept)
     setStatus('idle')
     setProgress(0)
     setPhase('')
     setError(null)
-    setView('preview')
-  }, [resultUrl])
+    setView(remainingCurrent ? 'output' : remainingKept ? 'kept' : 'preview')
+  }, [currentTake, keptTake, selectedTake])
 
   const openFilePicker = useCallback(() => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = 'video/*'
-    input.onchange = () => {
-      const f = input.files?.[0]
-      if (f && f.type.startsWith('video/')) setClipA(f)
-    }
-    input.click()
+    if (activityRef.current.working || activityRef.current.saving) return
+    sourcePickerRef.current?.click()
   }, [])
 
   const downloadResult = useCallback(() => {
-    if (!resultUrl) return
+    if (!selectedTake) return
     const a = document.createElement('a')
-    a.href = resultUrl
-    a.download = `dmosh-${effect}.mp4`
+    a.href = selectedTake.url
+    a.download = selectedTake.filename
     document.body.appendChild(a)
     a.click()
     a.remove()
-  }, [resultUrl, effect])
+  }, [selectedTake])
 
   // Latest action closures, read by the global shortcuts and native menu events.
   const actionsRef = useRef({ mosh: () => {}, save: () => {}, open: () => {} })
@@ -230,7 +306,7 @@ export default function MoshApp() {
       if (ready && !working) void run(seed)
     },
     save: () => {
-      if (status === 'done' && resultUrl) void (isDesktop ? saveResult() : downloadResult())
+      if (resultUrl && !working) void (isDesktop ? saveResult() : downloadResult())
     },
     open: openFilePicker,
   }
@@ -311,10 +387,10 @@ export default function MoshApp() {
         <nav aria-label="dmosh links" className="site-nav">
           {!isDesktop && (
             <>
-              <a href="/about/" target="_blank" rel="noopener" className="site-link">
+              <a href="/about/" className="site-link">
                 about
               </a>
-              <a href="/buy/" target="_blank" rel="noopener" className="site-link">
+              <a href="/buy/" className="site-link">
                 <Download size={14} aria-hidden /> desktop build
               </a>
             </>
@@ -352,6 +428,7 @@ export default function MoshApp() {
         </nav>
       </header>
 
+
       {!isDesktop && (
         <p className="shrink-0 border-b border-neutral-200 bg-white px-4 py-2 text-base leading-snug text-neutral-500">
           Datamosh video with P-frame blooms, melting transitions and optical-flow warping. Free in your browser.
@@ -360,16 +437,20 @@ export default function MoshApp() {
 
       <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[340px_1fr]">
         {/* controls */}
-        <aside className="min-h-0 overflow-y-auto border-b border-neutral-200 bg-white md:border-b-0 md:border-r">
+        <aside className="min-h-0 max-h-[40dvh] overflow-y-auto border-b border-neutral-200 bg-white md:max-h-none md:border-b-0 md:border-r">
           <Section title="Source">
             <div className="space-y-2">
-              <DropRow buttonRef={sourceButtonRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={setClipA} onClear={() => setClipA(null)} disabled={working} />
-              {needsTwo && <DropRow file={clipB} label="B" onFile={setClipB} onClear={() => setClipB(null)} disabled={working} />}
+              <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={(file) => { if (!activityRef.current.working && !activityRef.current.saving) setClipA(file) }} onClear={() => setClipA(null)} disabled={controlsDisabled} />
+              {needsTwo && <DropRow file={clipB} label="B" onFile={(file) => { if (!activityRef.current.working && !activityRef.current.saving) setClipB(file) }} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
             </div>
             {sizeWarning && (
               <p className="mt-2 flex items-center gap-1.5 text-[11px] text-amber-600">
                 <AlertTriangle size={11} /> large file — browser moshing prefers under 40&nbsp;MB
               </p>
+            )}
+            {sourceInfo && <p className="mt-2 font-mono text-xs leading-relaxed text-neutral-500">{describeMedia(sourceInfo)}</p>}
+            {!needsTwo && trim && sourceInfo && (
+              <ClipSection duration={sourceInfo.duration} start={trim.start} end={trim.end} disabled={controlsDisabled} onChange={setTrim} onSeek={seekSource} />
             )}
           </Section>
 
@@ -379,8 +460,8 @@ export default function MoshApp() {
                 <button
                   key={e.id}
                   type="button"
-                  disabled={working}
-                  onClick={() => { setEffect(e.id); if (view === 'output' || view === 'a' || view === 'b') setView('preview') }}
+                  disabled={controlsDisabled}
+                  onClick={() => { setEffect(e.id); setView('preview') }}
                   className={[
                     'flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left text-[13px] transition-colors disabled:opacity-40',
                     i > 0 ? 'border-t border-neutral-100' : '',
@@ -400,26 +481,26 @@ export default function MoshApp() {
             <div className="space-y-4">
               {needsIntensity && (
                 <Field label="Amount" value={`${Math.round(intensity * 100)} ${KNOB[effect] ?? ''}`}>
-                  <Slider value={intensity} min={0} max={1} step={0.01} disabled={working} ariaLabel="Amount" onChange={setIntensity} />
+                  <Slider value={intensity} min={0} max={1} step={0.01} disabled={controlsDisabled} ariaLabel="Amount" onChange={setIntensity} />
                 </Field>
               )}
               {needsRepeat && (
                 <Field label="Repeat" value={`${repeat}×`}>
-                  <Slider value={repeat} min={1} max={16} step={1} disabled={working} ariaLabel="Repeat" onChange={setRepeat} />
+                  <Slider value={repeat} min={1} max={16} step={1} disabled={controlsDisabled} ariaLabel="Repeat" onChange={setRepeat} />
                 </Field>
               )}
               {needsFrameTargets && (
                 <div>
                   <Label>Strip frames</Label>
                   <div className="mt-1.5 flex gap-1.5">
-                    <Chip active={dropI} disabled={working} onClick={toggleDropI}>I-frames</Chip>
-                    <Chip active={dropP} disabled={working} onClick={toggleDropP}>P-frames</Chip>
+                    <Chip active={dropI} disabled={controlsDisabled} onClick={toggleDropI}>I-frames</Chip>
+                    <Chip active={dropP} disabled={controlsDisabled} onClick={toggleDropP}>P-frames</Chip>
                   </div>
                 </div>
               )}
               {!needsTwo && (
-                <Field label="Range" value={range.start <= 0 && range.end >= 1 ? 'whole clip' : `${Math.round(range.start * 100)}–${Math.round(range.end * 100)}%`}>
-                  <RangeSlider start={range.start} end={range.end} disabled={working} onChange={setRange} />
+                <Field label="Effect range" value={range.start <= 0 && range.end >= 1 ? 'whole section' : `${Math.round(range.start * 100)}–${Math.round(range.end * 100)}% of section`}>
+                  <RangeSlider start={range.start} end={range.end} disabled={controlsDisabled} onChange={setRange} />
                 </Field>
               )}
             </div>
@@ -427,13 +508,14 @@ export default function MoshApp() {
 
           <Section title="Output">
             <div className="flex items-center justify-between">
-              <CheckRow checked={keepAudio} disabled={working} onClick={() => setKeepAudio((v) => !v)}>Keep audio</CheckRow>
+              <CheckRow checked={keepAudio} disabled={controlsDisabled} onClick={() => setKeepAudio((v) => !v)}>Keep audio</CheckRow>
               {isRandomized && (
-                <button type="button" disabled={working} onClick={() => setSeed(randomSeed())} className="flex items-center gap-1.5 text-[11px] text-neutral-500 hover:text-neutral-800 disabled:opacity-40">
+                <button type="button" disabled={controlsDisabled} onClick={() => setSeed(randomSeed())} className="flex items-center gap-1.5 text-[11px] text-neutral-500 hover:text-neutral-800 disabled:opacity-40">
                   <Dices size={12} /> reroll
                 </button>
               )}
             </div>
+            {keepAudio && <p className="mt-2 text-xs leading-relaxed text-neutral-500">Audio follows the source section. Longer effects finish in silence.</p>}
           </Section>
 
           <div className="p-3">
@@ -464,7 +546,7 @@ export default function MoshApp() {
                 >
                   Activate
                 </button>
-                <a href={BUY_URL} target="_blank" rel="noreferrer" className="block text-center text-[10px] text-neutral-400 hover:text-neutral-600">
+                <a href={BUY_URL} className="block text-center text-[10px] text-neutral-400 hover:text-neutral-600">
                   buy a license
                 </a>
               </div>
@@ -472,9 +554,9 @@ export default function MoshApp() {
               <>
                 <button
                   type="button"
-                  disabled={!ready || working}
+                  disabled={!ready || controlsDisabled}
                   onClick={() => run(seed)}
-                  style={ready && !working ? { background: 'var(--accent)' } : undefined}
+                  style={ready && !controlsDisabled ? { background: 'var(--accent)' } : undefined}
                   className="w-full rounded-md py-2.5 text-[13px] font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-400"
                 >
                   {working ? 'moshing…' : 'Mosh'}
@@ -491,12 +573,29 @@ export default function MoshApp() {
         </aside>
 
         {/* viewport */}
-        <main className="flex min-h-0 flex-1 flex-col bg-black">
+        <main className="flex min-h-[42dvh] min-w-0 flex-1 flex-col bg-black md:min-h-0">
           <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
-            {view === 'output' && resultUrl ? (
+            {view === 'compare' && currentTake && keptTake && currentTake.id !== keptTake.id ? (
+              <TakeComparison key={`${currentTake.id}:${keptTake.id}`} current={currentTake} kept={keptTake} />
+            ) : (view === 'output' || view === 'kept') && resultUrl ? (
               <video key={resultUrl} src={resultUrl} className="max-h-full max-w-full" controls autoPlay loop playsInline />
             ) : view === 'a' && urlA ? (
-              <video key={urlA} src={urlA} className="max-h-full max-w-full" autoPlay loop muted playsInline />
+              <video ref={sourceVideoRef} key={urlA} src={urlA} className="max-h-full max-w-full" controls autoPlay loop={!selectedTrim} muted playsInline
+                onLoadedMetadata={(event) => {
+                  const video = event.currentTarget
+                  if (!sourceInfo && Number.isFinite(video.duration)) {
+                    setTrim({ start: 0, end: video.duration })
+                    setSourceInfo({ width: video.videoWidth, height: video.videoHeight, duration: video.duration, fps: null, hasAudio: null })
+                  }
+                  if (sourceSeekRef.current != null) {
+                    video.currentTime = sourceSeekRef.current
+                    video.pause()
+                    sourceSeekRef.current = null
+                  } else if (selectedTrim) video.currentTime = selectedTrim.start
+                }}
+                onTimeUpdate={(event) => {
+                  if (selectedTrim && !event.currentTarget.paused && (event.currentTarget.currentTime >= selectedTrim.end || event.currentTarget.currentTime < selectedTrim.start)) event.currentTarget.currentTime = selectedTrim.start
+                }} />
             ) : view === 'b' && urlB ? (
               <video key={urlB} src={urlB} className="max-h-full max-w-full" autoPlay loop muted playsInline />
             ) : clipA && urlA ? (
@@ -512,6 +611,8 @@ export default function MoshApp() {
                 dropI={dropI}
                 dropP={dropP}
                 seed={seed}
+                trim={selectedTrim}
+                enabled={!controlsDisabled}
               />
             ) : (
               <div className="text-center text-xs text-neutral-500">
@@ -539,34 +640,49 @@ export default function MoshApp() {
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-3 border-t border-neutral-800 bg-neutral-950 px-4 py-2">
-            <div className="flex items-center gap-1">
+          {selectedTake && (
+            <details className="border-t border-neutral-800 bg-neutral-950 px-4 py-2 font-mono text-xs leading-relaxed text-neutral-400" aria-label="Export details">
+              <summary className="cursor-pointer marker:text-neutral-600">
+                <span>take {selectedTake.id} · {EFFECTS.find((item) => item.id === selectedTake.recipe.effect)?.name}</span>
+                <span className="ml-4">{selectedTake.info ? describeMedia(selectedTake.info) : 'reading export details…'}</span>
+              </summary>
+              <p className="mt-2 break-words">{selectedTake.sourceName} · {selectedTake.recipe.trim ? `${formatTime(selectedTake.recipe.trim.start)}–${formatTime(selectedTake.recipe.trim.end)}` : 'whole source'} · amount {Math.round((selectedTake.recipe.intensity ?? 0) * 100)}% · effect range {Math.round((selectedTake.recipe.range?.start ?? 0) * 100)}–{Math.round((selectedTake.recipe.range?.end ?? 1) * 100)}% · seed {selectedTake.recipe.seed} {selectedTake.recipe.effect === 'stutter' ? `· repeat ${selectedTake.recipe.repeat}×` : ''}</p>
+              <p className="mt-1">Takes stay in this tab. Download to keep them.</p>
+            </details>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-800 bg-neutral-950 px-4 py-2">
+            <div className="flex flex-wrap items-center gap-1">
               {clipA && <Tab active={view === 'preview'} onClick={() => setView('preview')}>preview</Tab>}
               {clipA && <Tab active={view === 'a'} onClick={() => setView('a')}>{needsTwo ? 'source A' : 'source'}</Tab>}
               {clipB && <Tab active={view === 'b'} onClick={() => setView('b')}>source B</Tab>}
-              {resultUrl && <Tab active={view === 'output'} onClick={() => setView('output')}>output</Tab>}
+              {currentTake && <Tab active={view === 'output'} onClick={() => setView('output')}>current · {currentTake.id}</Tab>}
+              {keptTake && <Tab active={view === 'kept'} onClick={() => setView('kept')}>kept · {keptTake.id}</Tab>}
+              {currentTake && keptTake && currentTake.id !== keptTake.id && <Tab active={view === 'compare'} onClick={() => setView('compare')}>compare</Tab>}
             </div>
 
-            <div className="flex items-center gap-2">
-              {status === 'error' && error && (
+            <div className="flex flex-wrap items-center gap-2">
+              {error && (
                 <span className="flex items-center gap-1.5 text-[11px] text-red-400"><AlertTriangle size={12} /> {error}</span>
               )}
-              {status === 'done' && resultUrl && (
+              {selectedTake && (
                 <>
+                  {currentTake && (
+                    <button type="button" disabled={controlsDisabled || keptTake?.id === currentTake.id} onClick={() => setKeptTake(currentTake)} title="Keep this take in this tab while trying another variation" className="border border-neutral-700 px-2.5 py-1.5 text-xs text-neutral-300 hover:border-neutral-500 disabled:opacity-40">{keptTake?.id === currentTake.id ? 'kept' : 'keep current'}</button>
+                  )}
                   {isRandomized && (
-                    <button type="button" onClick={vary} className="flex items-center gap-1.5 rounded border border-neutral-700 px-2.5 py-1.5 text-[11px] text-neutral-300 hover:border-neutral-500">
+                    <button type="button" disabled={controlsDisabled} onClick={vary} className="flex items-center gap-1.5 rounded border border-neutral-700 px-2.5 py-1.5 text-[11px] text-neutral-300 hover:border-neutral-500">
                       <Dices size={12} /> variation
                     </button>
                   )}
-                  <button type="button" onClick={clearResult} className="flex items-center gap-1.5 rounded border border-neutral-700 px-2.5 py-1.5 text-[11px] text-neutral-300 hover:border-neutral-500">
+                  <button type="button" disabled={controlsDisabled} onClick={clearResult} className="flex items-center gap-1.5 rounded border border-neutral-700 px-2.5 py-1.5 text-[11px] text-neutral-300 hover:border-neutral-500">
                     <RotateCcw size={12} /> reset
                   </button>
                   {isDesktop ? (
-                    <button type="button" onClick={saveResult} style={{ background: 'var(--accent)' }} className="flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-medium text-white hover:opacity-90">
-                      <Download size={12} /> save…
+                    <button type="button" disabled={controlsDisabled} onClick={saveResult} style={{ background: 'var(--accent)' }} className="flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-medium text-white hover:opacity-90">
+                      <Download size={12} /> {saving ? 'saving…' : resultSaved ? 'saved · save again…' : 'save…'}
                     </button>
                   ) : (
-                    <a href={resultUrl} download={`dmosh-${effect}.mp4`} style={{ background: 'var(--accent)' }} className="flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-medium text-white hover:opacity-90">
+                    <a href={selectedTake.url} download={selectedTake.filename} style={{ background: 'var(--accent)' }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white hover:opacity-90">
                       <Download size={12} /> download
                     </a>
                   )}
@@ -626,7 +742,7 @@ function AboutModal({ version, onClose }: { version: string; onClose: () => void
           <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-md border border-neutral-200 px-3 py-2.5 text-[13px] text-neutral-800 transition-colors hover:border-neutral-300">
             <Github size={14} /> Source on GitHub
           </a>
-          <a href={ABOUT_URL} target="_blank" rel="noopener" className="flex items-center gap-2 rounded-md border border-neutral-200 px-3 py-2.5 text-[13px] text-neutral-800 transition-colors hover:border-neutral-300">
+          <a href={ABOUT_URL} className="flex items-center gap-2 rounded-md border border-neutral-200 px-3 py-2.5 text-[13px] text-neutral-800 transition-colors hover:border-neutral-300">
             <Info size={14} /> About datamoshing with dmosh
           </a>
         </div>
@@ -688,7 +804,7 @@ function Chip({ active, disabled, onClick, children }: { active: boolean; disabl
 
 function CheckRow({ checked, disabled, onClick, children }: { checked: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" disabled={disabled} onClick={onClick} className="flex items-center gap-2 text-[12px] text-neutral-700 disabled:opacity-40">
+    <button type="button" aria-pressed={checked} disabled={disabled} onClick={onClick} className="flex items-center gap-2 text-[12px] text-neutral-700 disabled:opacity-40">
       <span className="flex h-3.5 w-3.5 items-center justify-center rounded-sm border" style={checked ? { background: 'var(--accent)', borderColor: 'var(--accent)' } : { borderColor: '#d4d4d4' }}>
         {checked && <span className="h-1.5 w-1.5 rounded-[1px] bg-white" />}
       </span>
@@ -705,45 +821,49 @@ function Tab({ active, onClick, children }: { active: boolean; onClick: () => vo
   )
 }
 
-function DropRow({ file, label, onFile, onClear, disabled, buttonRef }: { file: File | null; label: string; onFile: (f: File) => void; onClear: () => void; disabled?: boolean; buttonRef?: React.Ref<HTMLButtonElement> }) {
-  const inputRef = useRef<HTMLInputElement>(null)
+function DropRow({ file, label, onFile, onClear, disabled, pickerRef }: { file: File | null; label: string; onFile: (f: File) => void; onClear: () => void; disabled?: boolean; pickerRef?: React.Ref<HTMLInputElement> }) {
+  const inputId = useId()
   const [over, setOver] = useState(false)
+  const [fileError, setFileError] = useState<string | null>(null)
   const take = (files: FileList | null) => {
     const f = files?.[0]
-    if (f && f.type.startsWith('video/')) onFile(f)
+    if (disabled || !f) return
+    if (!f.type.startsWith('video/') && !/\.(mp4|mov|m4v|webm|avi|mkv|mpg|mpeg|mts|m2ts|3gp)$/i.test(f.name)) {
+      setFileError('Choose a video file, such as MP4, MOV or WebM.')
+      return
+    }
+    setFileError(null)
+    onFile(f)
   }
 
-  if (file) {
-    return (
-      <div className="flex items-center gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-2">
+  return (
+    <div>
+      <div className="relative focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-neutral-600"
+        onDragOver={(e) => { e.preventDefault(); if (!disabled) setOver(true) }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files) }}>
+        <input ref={pickerRef} id={inputId} type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.avi,.mkv,.mpg,.mpeg,.mts,.m2ts,.3gp" aria-label={label === 'clip' ? 'Browse video' : `Browse clip ${label}`} disabled={disabled}
+          className={file ? 'sr-only' : 'absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed'}
+          onChange={(e) => { take(e.currentTarget.files); e.currentTarget.value = '' }} />
+        {file ? <div className="flex items-center gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-2">
         <span className="font-mono text-[10px] text-neutral-400">{label}</span>
-        <div className="min-w-0 flex-1">
+        <label htmlFor={inputId} className="min-w-0 flex-1 cursor-pointer" title="Choose a different video">
           <p className="truncate text-[12px] text-neutral-800">{file.name}</p>
           <p className="font-mono text-[10px] text-neutral-400">{prettySize(file.size)}</p>
-        </div>
+        </label>
         {!disabled && (
           <button type="button" onClick={onClear} aria-label={`Remove ${label}`} className="text-neutral-400 hover:text-neutral-700">
             <X size={13} />
           </button>
         )}
+        </div> : <div aria-hidden="true" style={over ? { borderColor: 'var(--accent)' } : undefined}
+          className={['flex w-full items-center gap-2 rounded-md border border-dashed px-2.5 py-3 text-left text-[12px] transition-colors', disabled ? 'opacity-40' : '', over ? 'bg-neutral-50' : 'border-neutral-300 text-neutral-500 hover:border-neutral-400'].join(' ')}>
+          <span className="font-mono text-[10px] text-neutral-400">{label}</span>
+          <span className="text-neutral-500">drop a video or browse</span>
+        </div>}
       </div>
-    )
-  }
-
-  return (
-    <button
-      ref={buttonRef}
-      type="button" disabled={disabled} onClick={() => inputRef.current?.click()}
-      onDragOver={(e) => { e.preventDefault(); setOver(true) }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files) }}
-      style={over ? { borderColor: 'var(--accent)' } : undefined}
-      className={['flex w-full items-center gap-2 rounded-md border border-dashed px-2.5 py-3 text-left text-[12px] transition-colors disabled:opacity-40', over ? 'bg-neutral-50' : 'border-neutral-300 text-neutral-500 hover:border-neutral-400'].join(' ')}
-    >
-      <span className="font-mono text-[10px] text-neutral-400">{label}</span>
-      <span className="text-neutral-500">drop a video or browse</span>
-      <input ref={inputRef} type="file" accept="video/*" className="hidden" onChange={(e) => take(e.target.files)} />
-    </button>
+      {fileError && <p role="alert" className="mt-2 text-xs text-red-600">{fileError}</p>}
+    </div>
   )
 }
 

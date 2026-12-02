@@ -1,5 +1,6 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
-import { getFFmpeg, onFfmpegProgress } from './ffmpeg'
+import { getFFmpeg } from './ffmpeg'
+import { BT709_ARGS, execChecked, fitVideoFilter, prepareMoshSource, restoreSourceAudio, validateTrim, type ClipTrim } from './mediaPreparation'
 import { parseAvi, writeAvi, type AviChunk } from './avi'
 import {
   bloom,
@@ -15,6 +16,7 @@ import {
 } from './ops'
 
 export type { Range } from './ops'
+export type { ClipTrim } from './mediaPreparation'
 
 export type MoshEffect =
   | 'bloom'
@@ -44,6 +46,10 @@ export interface MoshOptions {
   dropP?: boolean
   /** Explicit repeat count per hit for stutter (else derived from intensity). */
   repeat?: number
+  /** Selected source section in seconds. Range remains relative to this section. */
+  trim?: ClipTrim
+  /** Automatic preview; desktop previews must not consume a trial render. */
+  preview?: boolean
 }
 
 export type MoshProgress = (ratio: number, phase: string) => void
@@ -76,10 +82,6 @@ async function fileBytes(file: File): Promise<Uint8Array> {
   return new Uint8Array(await file.arrayBuffer())
 }
 
-function fitFilter(max: number): string {
-  return `scale='min(${max},iw)':-2:flags=bicubic`
-}
-
 function normalizeFilter(w: number, h: number): string {
   return (
     `scale=${w}:${h}:force_original_aspect_ratio=decrease,` +
@@ -92,12 +94,7 @@ async function runExec(
   args: string[],
   onProgress?: (ratio: number) => void,
 ): Promise<void> {
-  const off = onProgress ? onFfmpegProgress(ff, onProgress) : null
-  try {
-    await ff.exec(args)
-  } finally {
-    off?.()
-  }
+  await execChecked(ff, args, onProgress)
 }
 
 /**
@@ -140,20 +137,24 @@ async function transcodeToChunks(
 }
 
 /**
- * Re-encode a moshed AVI to a web-playable MP4, optionally muxing the original
- * clip's audio back in. Returns the final MP4 Blob.
+ * Re-encode a moshed AVI to a web-playable MP4. Audio is restored separately
+ * after the complete visual duration has been established.
  */
 async function encodeToMp4(
   ff: FFmpeg,
   aviBytes: Uint8Array,
-  opts: { keepAudio: boolean; audioSrcName: string },
+  color: 'bt709' | null,
   onProgress?: (ratio: number) => void,
 ): Promise<Blob> {
   await ff.writeFile('m.avi', aviBytes)
-  const videoName = opts.keepAudio ? 'v.mp4' : 'out.mp4'
+  const videoName = 'out.mp4'
   await runExec(
     ff,
     [
+      // AVI does not retain the normalized source's color metadata. Supplying
+      // only output tags makes FFmpeg interpret these709YUV samples as601 and
+      // convert them again. Restore known input metadata before decoding AVI.
+      ...(color ? BT709_ARGS : []),
       '-i', 'm.avi',
       '-c:v', 'libx264',
       '-preset', 'veryfast', // fast bake — preset doesn't affect the mosh look
@@ -161,32 +162,13 @@ async function encodeToMp4(
       '-pix_fmt', 'yuv420p',
       '-movflags', '+faststart',
       '-an',
+      ...(color ? BT709_ARGS : []),
       videoName,
     ],
     onProgress,
   )
 
-  let finalName = videoName
-  if (opts.keepAudio) {
-    finalName = 'out.mp4'
-    try {
-      // `1:a:0?` makes the audio map optional — silent clips just pass through.
-      await runExec(ff, [
-        '-i', 'v.mp4',
-        '-i', opts.audioSrcName,
-        '-map', '0:v:0',
-        '-map', '1:a:0?',
-        '-c:v', 'copy',
-        '-c:a', 'aac',
-        '-shortest',
-        'out.mp4',
-      ])
-    } catch {
-      finalName = 'v.mp4' // mux failed (e.g. no aac) — fall back to video-only
-    }
-  }
-
-  const out = (await ff.readFile(finalName)) as Uint8Array
+  const out = (await ff.readFile(videoName)) as Uint8Array
   return new Blob([out.slice()], { type: 'video/mp4' })
 }
 
@@ -243,21 +225,26 @@ export async function datamosh(
   const targets: DropTargets = { i: options.dropI ?? true, p: options.dropP ?? false }
   const gop = GOP[options.effect]
   const qscale = qscaleFor(intensity)
+  if (!inputs[0]) throw new Error('Load a video before rendering.')
+  const trim = options.effect === 'transition' ? undefined : validateTrim(options.trim)
   const ff = await getFFmpeg()
 
+  try {
   if (options.effect === 'transition') {
     if (inputs.length < 2) throw new Error('Transition needs two clips')
     const w = Math.round(maxDim / 2) * 2
     const h = Math.round((maxDim * 9) / 16 / 2) * 2
     const nf = normalizeFilter(w, h)
 
-    onProgress?.(0, 'Transcoding clip A')
-    const a = await transcodeToChunks(ff, inputs[0], 'a.in', 'a.avi', nf, gop, qscale, (r) =>
-      onProgress?.(r * 0.4, 'Transcoding clip A'),
+    const preparedA = await prepareMoshSource(ff, inputs[0], maxDim, undefined, (r, p) => onProgress?.(r * 0.2, p))
+    const preparedB = await prepareMoshSource(ff, inputs[1], maxDim, undefined, (r, p) => onProgress?.(0.2 + r * 0.2, p))
+    onProgress?.(0.4, 'Transcoding clip A')
+    const a = await transcodeToChunks(ff, preparedA.file, 'a.in', 'a.avi', nf, gop, qscale, (r) =>
+      onProgress?.(0.4 + r * 0.2, 'Transcoding clip A'),
     )
     onProgress?.(0.4, 'Transcoding clip B')
-    const b = await transcodeToChunks(ff, inputs[1], 'b.in', 'b.avi', nf, gop, qscale, (r) =>
-      onProgress?.(0.4 + r * 0.4, 'Transcoding clip B'),
+    const b = await transcodeToChunks(ff, preparedB.file, 'b.in', 'b.avi', nf, gop, qscale, (r) =>
+      onProgress?.(0.6 + r * 0.2, 'Transcoding clip B'),
     )
 
     onProgress?.(0.8, 'Moshing')
@@ -265,30 +252,31 @@ export async function datamosh(
     const moshed = writeAvi(a.head, transition(a.chunks, b.chunks, targets, intensity))
 
     onProgress?.(0.82, 'Encoding')
-    const blob = await encodeToMp4(
+    let blob = await encodeToMp4(
       ff,
       moshed,
-      { keepAudio, audioSrcName: 'a.in' },
+      preparedA.color === 'bt709' && preparedB.color === 'bt709' ? 'bt709' : null,
       (r) => onProgress?.(0.82 + r * 0.18, keepAudio ? 'Encoding + audio' : 'Encoding'),
     )
-    await cleanup(ff, ['a.in', 'a.avi', 'b.in', 'b.avi', 'm.avi', 'v.mp4', 'out.mp4'])
+    if (keepAudio) blob = await restoreSourceAudio(ff, blob, inputs[0], preparedA.hasAudio)
     onProgress?.(1, 'Done')
     return blob
   }
 
-  onProgress?.(0, 'Transcoding')
+  const prepared = await prepareMoshSource(ff, inputs[0], maxDim, trim, (r, p) => onProgress?.(r * 0.35, p))
+  onProgress?.(0.35, 'Transcoding')
   const { head, chunks } = await transcodeToChunks(
     ff,
-    inputs[0],
+    prepared.file,
     'in.src',
     'work.avi',
-    fitFilter(maxDim),
+    fitVideoFilter(maxDim),
     gop,
     qscale,
-    (r) => onProgress?.(r * 0.5, 'Transcoding'),
+    (r) => onProgress?.(0.35 + r * 0.2, 'Transcoding'),
   )
 
-  onProgress?.(0.5, 'Moshing')
+  onProgress?.(0.55, 'Moshing')
   const moshed = writeAvi(
     head,
     applyWindowed(
@@ -298,14 +286,20 @@ export async function datamosh(
     ),
   )
 
-  onProgress?.(0.55, 'Encoding')
-  const blob = await encodeToMp4(
+  onProgress?.(0.6, 'Encoding')
+  let blob = await encodeToMp4(
     ff,
     moshed,
-    { keepAudio, audioSrcName: 'in.src' },
-    (r) => onProgress?.(0.55 + r * 0.45, keepAudio ? 'Encoding + audio' : 'Encoding'),
+    prepared.color,
+    (r) => onProgress?.(0.6 + r * 0.35, 'Encoding'),
   )
-  await cleanup(ff, ['in.src', 'work.avi', 'm.avi', 'v.mp4', 'out.mp4'])
+  if (keepAudio) {
+    onProgress?.(0.98, 'Keeping audio')
+    blob = await restoreSourceAudio(ff, blob, inputs[0], prepared.hasAudio, trim)
+  }
   onProgress?.(1, 'Done')
   return blob
+  } finally {
+    await cleanup(ff, ['a.in', 'a.avi', 'b.in', 'b.avi', 'in.src', 'work.avi', 'm.avi', 'out.mp4'])
+  }
 }

@@ -20,6 +20,7 @@ fn main() {
         keep_audio: false,
         seed: 0x6d6f_7368,
         range: None,
+        trim: None,
         drop_i: true,
         drop_p: false,
         repeat: None,

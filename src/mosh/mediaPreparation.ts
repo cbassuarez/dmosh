@@ -1,0 +1,176 @@
+import type { FFmpeg } from '@ffmpeg/ffmpeg'
+import { onFfmpegLog, onFfmpegProgress } from './ffmpeg'
+
+export interface ClipTrim { start: number; end: number }
+export interface PreparedSource {
+  file: File
+  hasAudio: boolean
+  color: 'bt709' | null
+}
+
+const MAX_CACHE_BYTES = 40 * 1024 * 1024
+const MAX_CACHE_ENTRIES = 2
+const CACHE_TTL_MS = 10 * 60 * 1000
+const identities = new WeakMap<File, number>()
+let nextIdentity = 0
+const cache = new Map<string, { source: PreparedSource; touched: number }>()
+
+export function validateTrim(trim?: ClipTrim): ClipTrim | undefined {
+  if (!trim) return undefined
+  if (!Number.isFinite(trim.start) || !Number.isFinite(trim.end) || trim.start < 0 || trim.end <= trim.start) {
+    throw new Error('Choose a valid In and Out point before rendering.')
+  }
+  return { start: trim.start, end: trim.end }
+}
+
+export function trimInputArgs(trim?: ClipTrim): string[] {
+  return trim ? ['-ss', String(trim.start)] : []
+}
+
+export function trimDurationArgs(trim?: ClipTrim): string[] {
+  return trim ? ['-t', String(trim.end - trim.start)] : []
+}
+
+export function fitVideoFilter(max: number): string {
+  return `scale=w='min(${max},iw)':h='min(${max},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1`
+}
+
+/** A real conversion to SDR; metadata is assigned only after this transform. */
+export function hdrToSdrFilter(): string {
+  return 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p'
+}
+
+export const BT709_ARGS = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
+
+/** FFmpeg resolves failed processes with a nonzero code, rather than rejecting. */
+export async function execChecked(ff: FFmpeg, args: string[], onProgress?: (ratio: number) => void): Promise<void> {
+  const messages: string[] = []
+  const offLog = onFfmpegLog((message) => { messages.push(message); if (messages.length > 12) messages.shift() })
+  const offProgress = onProgress ? onFfmpegProgress(ff, onProgress) : null
+  try {
+    const code = await ff.exec(args)
+    if (code !== 0) {
+      const detail = messages.filter((m) => /error|invalid|failed|unsupported|no such filter|unable/i.test(m)).slice(-2).join(' ')
+      throw new Error(detail || `Video processing failed (FFmpeg ${code}).`)
+    }
+  } finally { offLog(); offProgress?.() }
+}
+
+async function removeFiles(ff: FFmpeg, names: string[]): Promise<void> {
+  for (const name of names) {
+    try { await ff.deleteFile(name) } catch { /* An unsuccessful process may not create its output. */ }
+  }
+}
+
+function pruneCache(now: number): void {
+  for (const [key, entry] of cache) if (now - entry.touched > CACHE_TTL_MS) cache.delete(key)
+  let bytes = [...cache.values()].reduce((sum, entry) => sum + entry.source.file.size, 0)
+  while (cache.size > MAX_CACHE_ENTRIES || bytes > MAX_CACHE_BYTES) {
+    const first = cache.entries().next().value
+    if (!first) break
+    bytes -= first[1].source.file.size
+    cache.delete(first[0])
+  }
+}
+
+export function clearPreparedSources(): void { cache.clear() }
+
+/**
+ * Resize and select the source once, before effect-specific MPEG-4 encoding.
+ * Cached proxies are bounded, video-only, and live only in this browser session.
+ */
+export async function prepareMoshSource(
+  ff: FFmpeg,
+  file: File,
+  maxDimension: number,
+  rawTrim?: ClipTrim,
+  onProgress?: (ratio: number, phase: string) => void,
+): Promise<PreparedSource> {
+  const trim = validateTrim(rawTrim)
+  // The standard export is960px. Preparing that edge for a360px preview lets
+  // the explicit export reuse the costly phone decode without upscaling a
+  // preview. Effect-specific transcoding still honours the requested edge.
+  const max = Math.max(960, Math.floor(maxDimension / 2) * 2)
+  if (!Number.isFinite(max)) throw new Error('Invalid output dimensions.')
+  let identity = identities.get(file)
+  if (!identity) { identity = ++nextIdentity; identities.set(file, identity) }
+  const key = JSON.stringify([identity, max, trim?.start ?? 0, trim?.end ?? null])
+  pruneCache(Date.now())
+  const hit = cache.get(key)
+  if (hit) {
+    cache.delete(key)
+    cache.set(key, { ...hit, touched: Date.now() })
+    onProgress?.(1, 'Using prepared section')
+    return hit.source
+  }
+
+  const input = 'prepare-source.in'
+  const output = 'prepare-source.mp4'
+  try {
+    onProgress?.(0, 'Preparing section')
+    await ff.writeFile(input, new Uint8Array(await file.arrayBuffer()))
+    const logs: string[] = []
+    const off = onFfmpegLog((message) => logs.push(message))
+    try {
+      // With no output FFmpeg prints input stream metadata and exits with 1.
+      // No media frame needs to be decoded to identify HDR or an audio track.
+      await ff.exec(['-i', input])
+    } finally { off() }
+    const videoDescription = logs.find((line) => /Stream.*Video:/.test(line)) ?? ''
+    const hdr = /arib-std-b67|smpte2084/.test(videoDescription)
+    const color = hdr || /bt709/.test(videoDescription) ? 'bt709' as const : null
+    const hasAudio = logs.some((line) => /Stream.*Audio:/.test(line))
+    const filter = [fitVideoFilter(max), ...(hdr ? [hdrToSdrFilter()] : []), 'format=yuv420p'].join(',')
+    await execChecked(ff, [
+      ...trimInputArgs(trim), '-i', input, ...trimDurationArgs(trim),
+      '-map', '0:v:0', '-an', '-vf', filter,
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '16', '-pix_fmt', 'yuv420p',
+      ...(color ? BT709_ARGS : []), '-movflags', '+faststart', output,
+    ], (ratio) => onProgress?.(ratio, hdr ? 'Preparing SDR section' : 'Preparing section'))
+    const bytes = await ff.readFile(output) as Uint8Array
+    const source: PreparedSource = { file: new File([bytes.slice()], 'dmosh-section.mp4', { type: 'video/mp4' }), hasAudio, color }
+    cache.set(key, { source, touched: Date.now() })
+    pruneCache(Date.now())
+    return source
+  } finally { await removeFiles(ff, [input, output]) }
+}
+
+/** Preserve the entire visual result, including duration added by an effect. */
+export async function restoreSourceAudio(
+  ff: FFmpeg,
+  video: Blob,
+  original: File,
+  hasAudio: boolean,
+  rawTrim?: ClipTrim,
+  videoDurationSeconds?: number,
+): Promise<Blob> {
+  if (videoDurationSeconds !== undefined && (!Number.isFinite(videoDurationSeconds) || videoDurationSeconds <= 0)) {
+    throw new Error('The rendered video has an invalid duration.')
+  }
+  if (!hasAudio) return video
+  const trim = validateTrim(rawTrim)
+  const videoName = 'audio-video.mp4'
+  const sourceName = 'audio-source.in'
+  const output = 'audio-result.mp4'
+  try {
+    await ff.writeFile(videoName, new Uint8Array(await video.arrayBuffer()))
+    await ff.writeFile(sourceName, new Uint8Array(await original.arrayBuffer()))
+    const filter = [
+      ...(trim ? [`atrim=duration=${trim.end - trim.start}`] : []),
+      'asetpts=PTS-STARTPTS', 'apad',
+    ].join(',')
+    await execChecked(ff, [
+      '-i', videoName, ...trimInputArgs(trim), '-i', sourceName,
+      '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac',
+      '-af', filter, '-shortest',
+      // GPU output has a known exact frame duration. Cap AAC interleave/padding
+      // at that endpoint rather than extending the container by a few packets.
+      ...(videoDurationSeconds !== undefined ? ['-t', String(videoDurationSeconds)] : []),
+      '-movflags', '+faststart', output,
+    ])
+    const bytes = await ff.readFile(output) as Uint8Array
+    return new Blob([bytes.slice()], { type: 'video/mp4' })
+  } catch (error) {
+    throw new Error(`Could not keep the source audio. ${error instanceof Error ? error.message : 'Try rendering again.'}`)
+  } finally { await removeFiles(ff, [videoName, sourceName, output]) }
+}

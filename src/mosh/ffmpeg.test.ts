@@ -1,0 +1,132 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+interface TestWorker {
+  load: ReturnType<typeof vi.fn>
+  exec: ReturnType<typeof vi.fn>
+  deleteFile: ReturnType<typeof vi.fn>
+  terminate: ReturnType<typeof vi.fn>
+  finish: (code?: number) => void
+}
+const mocks = vi.hoisted(() => ({ workers: [] as TestWorker[], load: vi.fn(), urls: vi.fn() }))
+vi.mock('@ffmpeg/util', () => ({ toBlobURL: mocks.urls }))
+vi.mock('@ffmpeg/ffmpeg', () => ({ FFmpeg: class {
+  private terminated = false
+  private pending = new Set<{ resolve: (code: number) => void; reject: (error: Error) => void }>()
+  on = vi.fn()
+  off = vi.fn()
+  load = vi.fn(async () => { await mocks.load(); if (this.terminated) throw new Error('terminated') })
+  exec = vi.fn(() => {
+    if (this.terminated) return Promise.reject(new Error('not loaded'))
+    return new Promise<number>((resolve, reject) => { this.pending.add({ resolve, reject }) })
+  })
+  deleteFile = vi.fn(async () => { if (this.terminated) throw new Error('not loaded') })
+  terminate = vi.fn(() => {
+    this.terminated = true
+    for (const pending of this.pending) pending.reject(new Error('terminated'))
+    this.pending.clear()
+  })
+  finish = (code = 0) => { for (const pending of this.pending) pending.resolve(code); this.pending.clear() }
+  constructor() { mocks.workers.push(this) }
+} }))
+
+beforeEach(() => {
+  vi.resetModules()
+  mocks.workers.length = 0
+  mocks.load.mockReset().mockResolvedValue(undefined)
+  mocks.urls.mockReset().mockImplementation(async (url: string) => `blob:${url}`)
+})
+
+async function waitForCommand(workerIndex = 0) {
+  await vi.waitFor(() => expect(mocks.workers[workerIndex]?.exec).toHaveBeenCalledOnce())
+  return mocks.workers[workerIndex]
+}
+
+describe('FFmpeg job ownership', () => {
+  it('terminates an active preview, settles terminated file cleanup and loads a fresh worker for export', async () => {
+    const { getFFmpeg, withFfmpegJob } = await import('./ffmpeg')
+    const controller = new AbortController()
+    let cleaned = false
+    const preview = withFfmpegJob({ preview: true, signal: controller.signal }, async () => {
+      const ff = await getFFmpeg()
+      try { await ff.exec(['preview']) } finally {
+        try { await ff.deleteFile('temporary-input') } catch { /* Worker FS is gone. */ }
+        cleaned = true
+      }
+    })
+    const rejected = expect(preview).rejects.toMatchObject({ name: 'AbortError' })
+    const old = await waitForCommand()
+    controller.abort()
+    await rejected
+    expect(old.terminate).toHaveBeenCalledOnce()
+    expect(old.deleteFile).toHaveBeenCalledOnce()
+    expect(cleaned).toBe(true)
+
+    const exported = withFfmpegJob({ preview: false }, async () => {
+      const ff = await getFFmpeg()
+      await ff.exec(['export'])
+      return 'finished'
+    })
+    const fresh = await waitForCommand(1)
+    expect(fresh).not.toBe(old)
+    fresh.finish()
+    await expect(exported).resolves.toBe('finished')
+    expect(mocks.urls).toHaveBeenCalledTimes(2)
+  })
+
+  it('never terminates an export even if a caller supplies an abort signal', async () => {
+    const { getFFmpeg, withFfmpegJob } = await import('./ffmpeg')
+    const controller = new AbortController()
+    const exported = withFfmpegJob({ preview: false, signal: controller.signal }, async () => {
+      const ff = await getFFmpeg()
+      await ff.exec(['export'])
+      return 'finished'
+    })
+    const worker = await waitForCommand()
+    controller.abort()
+    expect(worker.terminate).not.toHaveBeenCalled()
+    worker.finish()
+    await expect(exported).resolves.toBe('finished')
+  })
+
+  it('removes the old preview listener before a later export reuses the worker', async () => {
+    const { getFFmpeg, withFfmpegJob } = await import('./ffmpeg')
+    const controller = new AbortController()
+    await withFfmpegJob({ preview: true, signal: controller.signal }, getFFmpeg)
+    const exported = withFfmpegJob({ preview: false }, async () => {
+      const ff = await getFFmpeg()
+      await ff.exec(['export'])
+    })
+    const worker = await waitForCommand()
+    controller.abort()
+    expect(worker.terminate).not.toHaveBeenCalled()
+    worker.finish()
+    await exported
+    expect(mocks.workers).toHaveLength(1)
+  })
+
+  it('does not recreate an aborted loading worker after resource fetching completes', async () => {
+    const resources: Array<(url: string) => void> = []
+    mocks.urls.mockImplementation(() => new Promise<string>((resolve) => { resources.push(resolve) }))
+    const { getFFmpeg, withFfmpegJob } = await import('./ffmpeg')
+    const controller = new AbortController()
+    const preview = withFfmpegJob({ preview: true, signal: controller.signal }, getFFmpeg)
+    const rejected = expect(preview).rejects.toMatchObject({ name: 'AbortError' })
+    expect(resources).toHaveLength(2)
+    controller.abort()
+    resources.forEach((resolve, index) => resolve(`blob:resource-${index}`))
+    await rejected
+    expect(mocks.workers[0].load).not.toHaveBeenCalled()
+    await withFfmpegJob({ preview: false }, getFFmpeg)
+    expect(mocks.workers).toHaveLength(2)
+    expect(mocks.workers[1].load).toHaveBeenCalledOnce()
+  })
+
+  it('recovers from a failed load instead of poisoning subsequent attempts', async () => {
+    mocks.load.mockRejectedValueOnce(new Error('resource load failed'))
+    const { getFFmpeg, withFfmpegJob } = await import('./ffmpeg')
+    await expect(withFfmpegJob({ preview: false }, getFFmpeg)).rejects.toThrow('resource load failed')
+    await expect(withFfmpegJob({ preview: false }, getFFmpeg)).resolves.toBeTruthy()
+    expect(mocks.workers).toHaveLength(2)
+    expect(mocks.workers[0].terminate).toHaveBeenCalledOnce()
+  })
+})

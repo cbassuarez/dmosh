@@ -51,13 +51,14 @@ export default function StartModal({ onClose }: { onClose: () => void }) {
         dmosh creates melting glitches and transitions from your videos.
       </p>
       <ol className="mt-5 list-decimal space-y-2 pl-5 text-sm leading-relaxed">
-        <li>Add a video in Source.</li>
+        <li>Add a video in Source. Set In and Out to choose a section.</li>
         <li>Choose an effect. Try P-frame duplication first.</li>
-        <li>Press Mosh, then play or download the result.</li>
+        <li>Press Mosh. Keep a take while trying another, then compare.</li>
+        <li>Download your preferred take to use in an editor.</li>
       </ol>
       <p className="mt-5 text-sm text-neutral-500">Processing happens on your device.</p>
       <div className="mt-6 flex items-center justify-between gap-4">
-        <a href="/about/" target="_blank" rel="noopener" className="text-sm underline underline-offset-4 hover:text-neutral-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-700">
+        <a href="/about/" className="text-sm underline underline-offset-4 hover:text-neutral-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-700">
           How it works
         </a>
         <button type="button" onClick={onClose} className="min-h-11 border border-neutral-800 bg-neutral-800 px-5 py-2.5 font-mono text-sm font-medium text-white hover:bg-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-700">

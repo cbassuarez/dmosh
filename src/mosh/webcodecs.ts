@@ -1,6 +1,8 @@
 import { createFile, DataStream, type MP4Info, type MP4Sample, type MP4VideoTrack } from 'mp4box'
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer'
 import type { MoshOptions, MoshProgress, Range } from './datamosh'
+import { getFFmpeg } from './ffmpeg'
+import { prepareMoshSource, restoreSourceAudio } from './mediaPreparation'
 
 // GPU "flow" datamosh: instead of relying on a lenient codec decoder to smear
 // (which browser WebCodecs decoders refuse to do), we compute optical flow
@@ -88,7 +90,7 @@ async function decodeClip(file: File): Promise<DecodedClip> {
       }),
     )
   }
-  await decoder.flush()
+  try { await decoder.flush() } finally { decoder.close() }
   frames.sort((a, b) => a.timestamp - b.timestamp)
 
   const durationSec = t.movie_duration / t.movie_timescale || frames.length / 30
@@ -278,6 +280,7 @@ class Mp4Encoder {
   private encoder: VideoEncoder
   private i = 0
   private keyEvery: number
+  private failure: Error | null = null
 
   constructor(width: number, height: number, fps: number) {
     this.muxer = new Muxer({
@@ -288,7 +291,7 @@ class Mp4Encoder {
     this.encoder = new VideoEncoder({
       output: (chunk, meta) => this.muxer.addVideoChunk(chunk, meta),
       error: (e) => {
-        throw e
+        this.failure = e
       },
     })
     this.encoder.configure({
@@ -307,9 +310,12 @@ class Mp4Encoder {
   }
 
   async finish(): Promise<Blob> {
-    await this.encoder.flush()
-    this.muxer.finalize()
-    return new Blob([this.muxer.target.buffer], { type: 'video/mp4' })
+    try {
+      await this.encoder.flush()
+      if (this.failure) throw this.failure
+      this.muxer.finalize()
+      return new Blob([this.muxer.target.buffer], { type: 'video/mp4' })
+    } finally { this.encoder.close() }
   }
 }
 
@@ -321,8 +327,13 @@ export async function gpuDatamosh(
 ): Promise<Blob> {
   if (!isGpuMoshSupported()) throw new GpuUnsupportedError('WebCodecs/WebGL2 unavailable')
 
-  onProgress?.(0, 'Decoding')
-  const clip = await decodeClip(file)
+  // Decode a selected, resized SDR proxy, rather than retaining hundreds of
+  // full-resolution HDR phone VideoFrames in memory. The same source cache is
+  // reused by subsequent effect adjustments.
+  const ff = await getFFmpeg()
+  const prepared = await prepareMoshSource(ff, file, options.maxDimension ?? 960, options.trim, (r, p) => onProgress?.(r * 0.3, p))
+  onProgress?.(0.3, 'Decoding')
+  const clip = await decodeClip(prepared.file)
   if (clip.frames.length < 2) {
     clip.frames.forEach((f) => f.close())
     throw new GpuUnsupportedError('clip too short')
@@ -343,18 +354,22 @@ export async function gpuDatamosh(
 
   try {
     runSmear(gl, W, H, clip.frames, clip.fps, { range: options.range, intensity: options.intensity ?? 0.8 }, (ts) => {
-      const vf = new VideoFrame(canvas, { timestamp: ts })
+      const vf = new VideoFrame(canvas, { timestamp: ts, duration: Math.round(1e6 / clip.fps) })
       enc.encode(vf)
       vf.close()
       done += 1
-      onProgress?.(0.1 + (done / total) * 0.8, 'Smearing')
+      onProgress?.(0.35 + (done / total) * 0.55, 'Smearing')
     })
   } finally {
     clip.frames.forEach((f) => f.close())
   }
 
   onProgress?.(0.92, 'Encoding')
-  const blob = await enc.finish()
+  let blob = await enc.finish()
+  if (options.keepAudio) {
+    onProgress?.(0.96, 'Keeping audio')
+    blob = await restoreSourceAudio(ff, blob, file, prepared.hasAudio, options.trim, clip.frames.length / clip.fps)
+  }
   onProgress?.(1, 'Done')
   return blob
 }

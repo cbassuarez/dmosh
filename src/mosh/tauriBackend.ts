@@ -20,6 +20,7 @@ function toRustOptions(o: MoshOptions) {
     keepAudio: o.keepAudio ?? false,
     seed: o.seed ?? 0x6d6f7368,
     range: o.range ? [o.range.start, o.range.end] : null,
+    trim: o.effect === 'transition' ? null : o.trim ?? null,
     dropI: o.dropI ?? true,
     dropP: o.dropP ?? false,
     repeat: o.repeat ?? null,
@@ -54,6 +55,7 @@ export const tauriBackend: MoshBackend = {
       inputA,
       inputB,
       options: toRustOptions(opts),
+      preview: opts.preview ?? false,
       onProgress: channel,
     })
     return new Blob([out], { type: 'video/mp4' })

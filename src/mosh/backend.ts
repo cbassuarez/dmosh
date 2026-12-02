@@ -1,5 +1,6 @@
 import { datamosh, type MoshOptions, type MoshProgress } from './datamosh'
 import { createServerBackend } from './serverBackend'
+import { withFfmpegJob } from './ffmpeg'
 
 /**
  * A mosh backend turns input clips + options into a moshed MP4 Blob. The default
@@ -9,12 +10,12 @@ import { createServerBackend } from './serverBackend'
  */
 export interface MoshBackend {
   readonly id: string
-  process(inputs: File[], options: MoshOptions, onProgress?: MoshProgress): Promise<Blob>
+  process(inputs: File[], options: MoshOptions, onProgress?: MoshProgress, signal?: AbortSignal): Promise<Blob>
 }
 
 export const clientBackend: MoshBackend = {
   id: 'client',
-  process: async (inputs, options, onProgress) => {
+  process: async (inputs, options, onProgress, signal) => withFfmpegJob({ preview: options.preview, signal }, async () => {
     // The GPU flow-smear runs on WebCodecs/WebGL; if the clip can't be decoded
     // there (non-MP4/H.264 or no WebCodecs), fall back to the wasm bloom.
     if (options.effect === 'flow') {
@@ -30,7 +31,7 @@ export const clientBackend: MoshBackend = {
       }
     }
     return datamosh(inputs, options, onProgress)
-  },
+  }),
 }
 
 // True when running inside the Tauri desktop shell.
@@ -46,7 +47,7 @@ let serverBackend: MoshBackend | null = null
 // the in-browser ffmpeg.wasm/WebCodecs engine. The UI is identical across all.
 export const activeBackend: MoshBackend = {
   id: 'auto',
-  process: async (inputs, options, onProgress) => {
+  process: async (inputs, options, onProgress, signal) => {
     if (serverUrl) {
       serverBackend ??= createServerBackend(serverUrl)
       return serverBackend.process(inputs, options, onProgress)
@@ -55,6 +56,6 @@ export const activeBackend: MoshBackend = {
       const { tauriBackend } = await import('./tauriBackend')
       return tauriBackend.process(inputs, options, onProgress)
     }
-    return clientBackend.process(inputs, options, onProgress)
+    return clientBackend.process(inputs, options, onProgress, signal)
   },
 }

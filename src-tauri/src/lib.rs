@@ -28,11 +28,18 @@ async fn mosh(
     app: AppHandle,
     input_a: Vec<u8>,
     input_b: Option<Vec<u8>>,
-    options: dmosh_core::MoshOptions,
+    mut options: dmosh_core::MoshOptions,
     on_progress: Channel<ProgressMsg>,
+    preview: Option<bool>,
 ) -> Result<Response, String> {
     // Gate before doing any work (no-op in self-compiled builds).
     license::check(&app)?;
+    let preview = preview.unwrap_or(false);
+    if preview {
+        // A free preview must stay a preview even if IPC is called directly.
+        options.max_dimension = options.max_dimension.clamp(2, 360);
+        options.keep_audio = false;
+    }
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let work = std::env::temp_dir().join(format!(
             "dmosh-job-{}-{}",
@@ -66,7 +73,9 @@ async fn mosh(
     .map_err(|e| e.to_string())??;
 
     // Count a successful mosh against the trial (no-op in self-compiled builds).
-    license::note_use(&app);
+    if !preview {
+        license::note_use(&app);
+    }
     Ok(Response::new(result))
 }
 
