@@ -4,7 +4,7 @@ compatibility_date = "2024-11-01"
 
 # Public-ish config (override in the dashboard if you prefer):
 [vars]
-FROM_EMAIL = "dmosh <licenses@example.com>"
+FROM_EMAIL = "dmosh <licenses@dmosh.com>"
 # Where buyers download the prebuilt app. GitHub Releases is the standard home —
 # attach the `npm run tauri:build` bundles to the release and this always points
 # at the newest one.
