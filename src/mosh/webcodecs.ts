@@ -206,7 +206,9 @@ function runSmear(
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.useProgram(blitProg)
     bind(blitProg, 'src', 0, tex)
-    gl.uniform1f(gl.getUniformLocation(blitProg, 'flipY'), 1) // un-flip for output
+    // Upload already accounts for the video/GL origin difference. Flipping
+    // again here inverts the canvas exported by VideoFrame.
+    gl.uniform1f(gl.getUniformLocation(blitProg, 'flipY'), 0)
     tri()
   }
   const seed = (fbo: WebGLFramebuffer, tex: WebGLTexture) => {
