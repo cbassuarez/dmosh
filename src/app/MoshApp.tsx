@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Download, RotateCcw, Dices, AlertTriangle, X, Github, Info, Heart } from 'lucide-react'
 import { EFFECTS_WITHOUT_INTENSITY, type MoshEffect, type Range } from '../mosh/datamosh'
 import EffectPreview from './EffectPreview'
+import StartModal from './StartModal'
 import { processMoshQueued } from '../mosh/processQueue'
 import { getLicenseStatus, activateLicense, type LicenseStatus } from '../mosh/license'
 import { useLatestRelease } from './useLatestRelease'
@@ -44,6 +45,7 @@ const RELEASE_URL = `${GITHUB_URL}/releases/latest`
 const BUY_URL = 'https://dmosh.com/buy/'
 const ABOUT_URL = 'https://dmosh.com/about/'
 const SPONSOR_URL = 'https://github.com/sponsors/cbassuarez'
+const STARTED_KEY = 'dmosh:started:v1'
 
 // Open a URL in the system browser. The Tauri webview blocks `target=_blank` /
 // window.open, so on desktop we route external links through the opener plugin.
@@ -70,6 +72,7 @@ function randomAccent(): { base: string; soft: string } {
 }
 
 export default function MoshApp() {
+  const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
   const releaseVersion = useLatestRelease()
   const accent = useMemo(randomAccent, [])
   const accentVars = { '--accent': accent.base, '--accent-soft': accent.soft } as React.CSSProperties
@@ -94,6 +97,21 @@ export default function MoshApp() {
   const [licenseKey, setLicenseKey] = useState('')
   const [activateError, setActivateError] = useState<string | null>(null)
   const [desktopOpen, setDesktopOpen] = useState(false)
+  const [startOpen, setStartOpen] = useState(() => {
+    if (isDesktop) return false
+    try {
+      return localStorage.getItem(STARTED_KEY) !== '1'
+    } catch {
+      return true
+    }
+  })
+  const sourceButtonRef = useRef<HTMLButtonElement>(null)
+
+  const closeStart = useCallback(() => {
+    try { localStorage.setItem(STARTED_KEY, '1') } catch { /* Storage may be disabled. */ }
+    setStartOpen(false)
+    requestAnimationFrame(() => sourceButtonRef.current?.focus())
+  }, [])
 
   useEffect(() => {
     void getLicenseStatus().then(setLicense)
@@ -107,7 +125,6 @@ export default function MoshApp() {
   const isRandomized = RANDOMIZED.has(effect)
   const ready = clipA != null && (!needsTwo || clipB != null)
   const working = status === 'working'
-  const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
   const urlA = useMemo(() => (clipA ? URL.createObjectURL(clipA) : null), [clipA])
   const urlB = useMemo(() => (clipB ? URL.createObjectURL(clipB) : null), [clipB])
@@ -224,6 +241,10 @@ export default function MoshApp() {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return
       const k = e.key.toLowerCase()
+      if (startOpen && ['enter', 's', 'o'].includes(k)) {
+        e.preventDefault()
+        return
+      }
       if (k === 'enter') {
         e.preventDefault()
         actionsRef.current.mosh()
@@ -237,7 +258,7 @@ export default function MoshApp() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isDesktop])
+  }, [isDesktop, startOpen])
 
   // Native menu events (desktop).
   useEffect(() => {
@@ -279,7 +300,11 @@ export default function MoshApp() {
     <div style={accentVars} className="flex h-screen flex-col bg-neutral-50 text-neutral-800">
       <header className="site-header">
         <h1 className="site-identity">
-          <span className="site-brand">dmosh</span>
+          {isDesktop ? <span className="site-brand">dmosh</span> : (
+            <button type="button" onClick={() => setStartOpen(true)} aria-label="Getting started with dmosh" title="Getting started" className="site-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-700">
+              dmosh
+            </button>
+          )}
           <span aria-hidden className="site-separator" />
           <span className="site-description">{isDesktop ? 'desktop datamosher' : 'free online datamosher'}</span>
         </h1>
@@ -338,7 +363,7 @@ export default function MoshApp() {
         <aside className="min-h-0 overflow-y-auto border-b border-neutral-200 bg-white md:border-b-0 md:border-r">
           <Section title="Source">
             <div className="space-y-2">
-              <DropRow file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={setClipA} onClear={() => setClipA(null)} disabled={working} />
+              <DropRow buttonRef={sourceButtonRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={setClipA} onClear={() => setClipA(null)} disabled={working} />
               {needsTwo && <DropRow file={clipB} label="B" onFile={setClipB} onClear={() => setClipB(null)} disabled={working} />}
             </div>
             {sizeWarning && (
@@ -493,6 +518,11 @@ export default function MoshApp() {
                 <MoshSprite />
                 <div className="mt-4 text-neutral-300">no clip loaded</div>
                 <div className="text-[11px] text-neutral-500">drop a video into the source panel</div>
+                {!isDesktop && (
+                  <button type="button" onClick={() => setStartOpen(true)} className="mt-2 min-h-10 text-[11px] text-neutral-400 underline underline-offset-4 hover:text-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-400">
+                    Getting started
+                  </button>
+                )}
               </div>
             )}
 
@@ -548,6 +578,7 @@ export default function MoshApp() {
       </div>
 
       {desktopOpen && <AboutModal version={releaseVersion} onClose={() => setDesktopOpen(false)} />}
+      {startOpen && <StartModal onClose={closeStart} />}
     </div>
   )
 }
@@ -674,7 +705,7 @@ function Tab({ active, onClick, children }: { active: boolean; onClick: () => vo
   )
 }
 
-function DropRow({ file, label, onFile, onClear, disabled }: { file: File | null; label: string; onFile: (f: File) => void; onClear: () => void; disabled?: boolean }) {
+function DropRow({ file, label, onFile, onClear, disabled, buttonRef }: { file: File | null; label: string; onFile: (f: File) => void; onClear: () => void; disabled?: boolean; buttonRef?: React.Ref<HTMLButtonElement> }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const take = (files: FileList | null) => {
@@ -701,6 +732,7 @@ function DropRow({ file, label, onFile, onClear, disabled }: { file: File | null
 
   return (
     <button
+      ref={buttonRef}
       type="button" disabled={disabled} onClick={() => inputRef.current?.click()}
       onDragOver={(e) => { e.preventDefault(); setOver(true) }}
       onDragLeave={() => setOver(false)}
