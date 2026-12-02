@@ -3,15 +3,14 @@
 // DMOSH_EXAMPLE_CHROMIUM=/path/to/chromium \
 // node scripts/make-about-example.mjs <local-preview-url> <raw-source-path> [start-seconds]
 // Optional DMOSH_EXAMPLE_OUTPUT_DIR overrides public/examples for private proof.
-// Optional DMOSH_EXAMPLE_AMOUNT changes the real UI Amount (default 70).
+// Optional DMOSH_EXAMPLE_AMOUNT changes the real UI Amount (default 35).
 // Existing assets are preserved; new files are copied only after validation.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdtemp, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
-import { once } from 'node:events'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 
@@ -22,7 +21,7 @@ assert(['127.0.0.1', 'localhost', '[::1]'].includes(preview.hostname), 'Use a lo
 const rawSource = resolve(process.argv[3])
 const startSeconds = Number(process.argv[4] ?? 0)
 assert(Number.isFinite(startSeconds) && startSeconds >= 0, 'Start seconds must be nonnegative.')
-const amountPercent = Number(process.env.DMOSH_EXAMPLE_AMOUNT ?? 70)
+const amountPercent = Number(process.env.DMOSH_EXAMPLE_AMOUNT ?? 35)
 assert(Number.isInteger(amountPercent) && amountPercent >= 0 && amountPercent <= 100, 'Amount must be an integer from 0 to 100.')
 assert(process.env.DMOSH_EXAMPLE_CREDIT_JSON, 'Supply confirmed source credit as DMOSH_EXAMPLE_CREDIT_JSON.')
 const credit = JSON.parse(process.env.DMOSH_EXAMPLE_CREDIT_JSON)
@@ -35,11 +34,11 @@ const file = name => join(staged, name)
 const sourcePath = file('flower-source.mp4')
 const resultPath = file('flower-result.mp4')
 const comparisonPath = file('flower-comparison.mp4')
-const durationSeconds = 2
+const durationSeconds = 6
 const fps = 24
 const sourceFrameCount = durationSeconds * fps
-const holdsPerPFrame = 2 + Math.round((amountPercent / 100) * 3)
-const expectedFrames = 1 + (sourceFrameCount - 1) * holdsPerPFrame
+const expectedFrames = sourceFrameCount
+const seed = 0x6d6f7368
 const timescale = 57600 // dmosh's mp4-muxer default, divisible by 24.
 
 function run(command, args) {
@@ -72,7 +71,7 @@ const sourceArgs = [
   '-threads', '1', '-map_metadata', '-1', '-movflags', '+faststart', sourcePath,
 ]
 run('ffmpeg', sourceArgs)
-console.log(`Normalized source staged in ${evidenceDir}; starting actual P-frame duplication render.`)
+console.log(`Normalized source staged in ${evidenceDir}; starting actual P-frame shuffle render.`)
 
 const browser = await chromium.launch({ headless: true, ...(process.env.DMOSH_EXAMPLE_CHROMIUM ? { executablePath: process.env.DMOSH_EXAMPLE_CHROMIUM } : {}) })
 const browserVersion = browser.version()
@@ -87,7 +86,7 @@ let onboardingDismissed = false
 let support
 try {
   await page.goto(preview.href, { waitUntil: 'domcontentloaded' })
-  const effectButton = page.getByRole('button', { name: 'P-frame duplication', exact: true, includeHidden: true })
+  const effectButton = page.getByRole('button', { name: 'P-frame shuffle', exact: true, includeHidden: true })
   await effectButton.waitFor({ state: 'visible' })
   const startButton = page.getByRole('dialog').getByRole('button', { name: 'Start', exact: true })
   if (await startButton.isVisible()) { await startButton.click(); onboardingDismissed = true }
@@ -119,7 +118,7 @@ try {
   assert(wasmCoreRequests.length > 0, 'Expected the actual ffmpeg.wasm codec path.')
 } finally { await browser.close() }
 await writeFile(join(evidenceDir, 'render-proof.json'), `${JSON.stringify({ browserVersion, engineAssets, onboardingDismissed, support, wasmCoreRequests }, null, 2)}\n`)
-if (process.env.DMOSH_EXAMPLE_RENDER_ONLY === '1') { console.log(JSON.stringify({ evidenceDir, sourcePath, resultPath, expectedFrames, sourceFrameCount, holdsPerPFrame })); process.exit(0) }
+if (process.env.DMOSH_EXAMPLE_RENDER_ONLY === '1') { console.log(JSON.stringify({ evidenceDir, sourcePath, resultPath, expectedFrames, sourceFrameCount, seed })); process.exit(0) }
 
 const sourceProbe = probe(sourcePath)
 const resultProbe = probe(resultPath)
@@ -128,7 +127,7 @@ const resultVideo = resultProbe.streams.find(stream => stream.codec_type === 'vi
 const sourcePTS = decodedPTS(sourcePath)
 const resultPTS = decodedPTS(resultPath)
 assert.equal(sourcePTS.length, sourceFrameCount, 'Source frame count differs from the normalized excerpt.')
-assert.equal(resultPTS.length, expectedFrames, 'Actual codec output did not produce the expected I/P-frame repeat count.')
+assert.equal(resultPTS.length, expectedFrames, 'Shuffle must preserve the original frame count.')
 const physicalPTSMatch = (pts, timeBase, frameIndex) => {
   const [num, den] = timeBase.split('/').map(BigInt)
   return BigInt(pts) * num * BigInt(fps) === BigInt(frameIndex) * den
@@ -166,52 +165,9 @@ await writeFile(join(evidenceDir, 'color-roundtrip.json'), `${JSON.stringify(col
 for (const [path, label, filter] of [[sourcePath, 'source', 'null'], [resultPath, 'result', resultPairFilter]]) run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', path, '-vf', filter, '-frames:v', '1', '-q:v', '2', join(evidenceDir, `first-${label}.jpg`)])
 console.log(JSON.stringify({ actualRender: resultPath, colorRoundtrip }))
 assert(colorRoundtrip.firstFrameRGBMeanAbsoluteError < 6, 'First-frame color roundtrip needs review before pairing.')
-const baselinePath = file('flower-baseline-lossless.mp4')
-const frameMap = [0]
-for (let frame = 1; frame < sourceFrameCount; frame += 1) for (let hold = 0; hold < holdsPerPFrame; hold += 1) frameMap.push(frame)
-assert.equal(frameMap.length, expectedFrames)
-const decodedSource = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', sourcePath, '-map', '0:v:0', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], { maxBuffer: 128 * 1024 * 1024 })
-assert.equal(decodedSource.status, 0, String(decodedSource.stderr))
-const allSourceRGB = decodedSource.stdout
-const frameBytes = 960 * 540 * 3
-assert.equal(allSourceRGB.length, sourceFrameCount * frameBytes)
-const baselineEncoder = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pixel_format', 'rgb24', '-video_size', '960x540', '-framerate', '24', '-i', 'pipe:0', '-an', '-c:v', 'libx264rgb', '-crf', '0', '-preset', 'fast', '-bf', '0', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'rgb', '-color_range', 'pc', '-video_track_timescale', String(timescale), '-threads', '1', '-map_metadata', '-1', '-movflags', '+faststart', baselinePath], { stdio: ['pipe', 'ignore', 'pipe'] })
-let baselineError = ''
-baselineEncoder.stderr.on('data', chunk => { baselineError += chunk })
-const baselineExit = new Promise((resolveExit, reject) => { baselineEncoder.once('error', reject); baselineEncoder.once('close', code => code === 0 ? resolveExit() : reject(new Error(baselineError))) })
-for (const frame of frameMap) if (!baselineEncoder.stdin.write(allSourceRGB.subarray(frame * frameBytes, (frame + 1) * frameBytes))) await once(baselineEncoder.stdin, 'drain')
-baselineEncoder.stdin.end()
-await baselineExit
-const baselineDecoder = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', baselinePath, '-map', '0:v:0', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] })
-let decodeError = ''
-baselineDecoder.stderr.on('data', chunk => { decodeError += chunk })
-const decodeExit = new Promise((resolveExit, reject) => { baselineDecoder.once('error', reject); baselineDecoder.once('close', code => code === 0 ? resolveExit() : reject(new Error(decodeError))) })
-let verifiedBytes = 0
-const baselineRGBHash = createHash('sha256')
-for await (const chunk of baselineDecoder.stdout) {
-  baselineRGBHash.update(chunk)
-  let offset = 0
-  while (offset < chunk.length) {
-    const frameIndex = Math.floor(verifiedBytes / frameBytes)
-    const withinFrame = verifiedBytes % frameBytes
-    const length = Math.min(chunk.length - offset, frameBytes - withinFrame)
-    assert(frameIndex < frameMap.length)
-    const sourceOffset = frameMap[frameIndex] * frameBytes + withinFrame
-    assert(chunk.subarray(offset, offset + length).equals(allSourceRGB.subarray(sourceOffset, sourceOffset + length)), `Clean baseline changed source pixels at output frame ${frameIndex}.`)
-    verifiedBytes += length
-    offset += length
-  }
-}
-await decodeExit
-assert.equal(verifiedBytes, expectedFrames * frameBytes)
-const baselineProbe = probe(baselinePath)
-const baselinePTS = decodedPTS(baselinePath)
-assert.equal(baselinePTS.length, expectedFrames)
-assert(baselinePTS.every((pts, index) => physicalPTSMatch(pts, baselineProbe.streams[0].time_base, index)))
-console.log(`Verified ${expectedFrames} clean held frames byte-for-byte against source RGB.`)
 run('ffmpeg', [
-  '-hide_banner', '-loglevel', 'error', '-y', '-i', baselinePath, '-i', resultPath,
-  '-filter_complex', `[0:v]scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709,setpts=PTS-STARTPTS[left];[1:v]${resultPairFilter},setpts=PTS-STARTPTS[right];[left][right]hstack=inputs=2:shortest=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[pair]`,
+  '-hide_banner', '-loglevel', 'error', '-y', '-i', sourcePath, '-i', resultPath,
+  '-filter_complex', `[0:v]setpts=PTS-STARTPTS[left];[1:v]${resultPairFilter},setpts=PTS-STARTPTS[right];[left][right]hstack=inputs=2:shortest=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[pair]`,
   '-map', '[pair]', '-frames:v', String(expectedFrames), '-an', '-c:v', 'libx264', '-preset', 'medium', '-crf', '25', '-bf', '0',
   '-pix_fmt', 'yuv420p', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv', '-r', '24', '-fps_mode', 'cfr', '-video_track_timescale', String(timescale),
   '-threads', '1', '-map_metadata', '-1', '-movflags', '+faststart', comparisonPath,
@@ -220,10 +176,10 @@ const comparisonProbe = probe(comparisonPath)
 assert.equal(comparisonProbe.streams[0].width, 1920)
 assert.equal(comparisonProbe.streams[0].height, 540)
 assert.deepEqual(selectedColor(comparisonProbe.streams[0]), bt709, 'Paired stream is not shared BT.709.')
-assert.deepEqual(decodedPTS(comparisonPath), baselinePTS, 'Paired stream changed the exact held-frame timing.')
-for (const path of [sourcePath, resultPath, baselinePath, comparisonPath]) run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-xerror', '-i', path, '-f', 'null', '-'])
+assert.deepEqual(decodedPTS(comparisonPath), sourcePTS, 'Paired stream changed original normal-speed source timing.')
+for (const path of [sourcePath, resultPath, comparisonPath]) run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-xerror', '-i', path, '-f', 'null', '-'])
 const posterTime = Number((expectedFrames / fps / 2).toFixed(6))
-for (const [path, name, filter] of [[baselinePath, 'flower-source.jpg', 'null'], [resultPath, 'flower-result.jpg', resultPairFilter]]) run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(posterTime), '-i', path, '-vf', filter, '-frames:v', '1', '-q:v', '3', file(name)])
+for (const [path, name, filter] of [[sourcePath, 'flower-source.jpg', 'null'], [resultPath, 'flower-result.jpg', resultPairFilter]]) run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(posterTime), '-i', path, '-vf', filter, '-frames:v', '1', '-q:v', '3', file(name)])
 // Same image coordinates: source-left half plus result-right half. This is
 // not a scaled-down side-by-side frame, and contains no labels or HUD.
 run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(posterTime), '-i', comparisonPath,
@@ -241,18 +197,18 @@ const manifest = {
   generator: 'scripts/make-about-example.mjs',
   transformations: {
     source: `Excerpt ${startSeconds}–${startSeconds + durationSeconds}s; centered crop/resize to 960×540; CFR24; H.264 without B-frames; silent; metadata removed. Original input unchanged.`,
-    result: 'Actual full Mosh download from dmosh P-frame duplication, copied without re-encoding.',
+    result: 'Actual full Mosh download from dmosh P-frame shuffle, copied without re-encoding.',
     comparison: `One H.264 stream, original LEFT/result RIGHT, 1920×540; result color conversion before pairing: ${resultPairFilter}; shared BT.709/tv; no labels/HUD/text; recompressed at CRF25. No orientation correction.`,
-    posters: `Frame at ${posterTime}s of the paired timeline; source poster uses the corresponding clean held frame. Comparison poster is clean-left/result-right at matching image coordinates, 960×540.`,
+    posters: `Frame at ${posterTime}s of the paired timeline; source poster is the same normal-speed source moment. Comparison poster is clean-left/result-right at matching image coordinates, 960×540.`,
   },
-  recipe: { effect: 'P-frame duplication', amount: `${amountPercent} smear`, range: 'whole clip', keepAudio: false, startSeconds, durationSeconds },
-  engineOptions: { effect: 'bloom', intensity: amountPercent / 100, range: { start: 0, end: 1 }, keepAudio: false, maxDimension: 960 },
+  recipe: { effect: 'P-frame shuffle', amount: `${amountPercent} chaos`, range: 'whole clip', keepAudio: false, seed, startSeconds, durationSeconds },
+  engineOptions: { effect: 'shuffle', intensity: amountPercent / 100, seed, range: { start: 0, end: 1 }, keepAudio: false, maxDimension: 960 },
   browserVersion, engineAssets, onboardingDismissed, support, wasmCoreRequests: wasmCoreRequests.map(url => new URL(url).pathname),
   checkoutCommit: run('git', ['rev-parse', 'HEAD']), ffmpegVersion: run('ffmpeg', ['-version']).split('\n')[0],
-  timing: { sourceFrameCount, resultFrameCount: expectedFrames, baselineFrameCount: expectedFrames, exactPhysicalPTSMatch: true, baselineTimeBase: baselineProbe.streams[0].time_base, resultTimeBase: resultVideo.time_base, holdsPerPFrame, frameMap, baselineDecodedRGBMatchesSourceExactly: true, baselineDecodedRGBSHA256: baselineRGBHash.digest('hex') },
-  beforeDisclosure: `The clean before holds source frame 0 once and every later frame ${holdsPerPFrame} times to match the codec's repeated-frame timeline. The source download remains the original normalized ${durationSeconds}-second excerpt.`,
+  timing: { sourceFrameCount, resultFrameCount: expectedFrames, comparisonFrameCount: expectedFrames, exactPhysicalPTSMatch: true, sourceTimeBase: sourceVideo.time_base, resultTimeBase: resultVideo.time_base, frameRate: fps, sourcePlayedAtNormalSpeed: true, frameHolds: false, retiming: false, sourcePTS_SHA256: createHash('sha256').update(JSON.stringify(sourcePTS)).digest('hex') },
+  beforeDisclosure: 'The before plays the original normalized source at its normal 24 fps, with no held frames, retiming, or slow motion. P-frame shuffle preserves the frame count and duration.',
   colorRoundtrip,
-  fullDecodeChecks: ['source', 'downloaded result', 'lossless clean baseline', 'paired stream'],
+  fullDecodeChecks: ['source', 'downloaded result', 'paired stream'],
   source: await describe(sourcePath, sourceProbe), result: await describe(resultPath, resultProbe), comparison: await describe(comparisonPath, comparisonProbe), posterTime,
 }
 const names = ['flower-source.mp4', 'flower-result.mp4', 'flower-comparison.mp4', 'flower-source.jpg', 'flower-result.jpg', 'flower-comparison.jpg']
@@ -262,7 +218,7 @@ if (manifest.totalAssetBytes >= 5 * 1024 * 1024) console.log(`Asset pack exceeds
 await writeFile(file('flower-example.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 await writeFile(join(evidenceDir, 'source-probe.json'), `${JSON.stringify(sourceProbe, null, 2)}\n`)
 await writeFile(join(evidenceDir, 'result-probe.json'), `${JSON.stringify(resultProbe, null, 2)}\n`)
-await writeFile(join(evidenceDir, 'decoded-pts.json'), `${JSON.stringify({ source: sourcePTS, baseline: baselinePTS, result: resultPTS, frameMap }, null, 2)}\n`)
+await writeFile(join(evidenceDir, 'decoded-pts.json'), `${JSON.stringify({ source: sourcePTS, result: resultPTS }, null, 2)}\n`)
 await mkdir(outputDir, { recursive: true })
 for (const name of [...names, 'flower-example.json']) await copyFile(file(name), join(outputDir, name))
 console.log(JSON.stringify({ evidenceDir, outputDir, manifest }, null, 2))

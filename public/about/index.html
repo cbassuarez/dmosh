@@ -12,14 +12,14 @@
     <meta property="og:title" content="About dmosh — Free Online Datamoshing" />
     <meta property="og:description" content="A free browser datamosher with compressed-frame effects, optical-flow warping, and a native desktop version." />
     <meta property="og:url" content="https://dmosh.com/about/" />
-    <meta property="og:image" content="https://dmosh.com/examples/flower-comparison.jpg" />
+    <meta property="og:image" content="https://dmosh.com/examples/flower-comparison.jpg?v=shuffle35" />
     <meta property="og:image:width" content="960" />
     <meta property="og:image:height" content="540" />
     <meta property="og:image:alt" content="Flower footage before and after processing in dmosh." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="About dmosh — Free Online Datamoshing" />
     <meta name="twitter:description" content="How dmosh works, how to datamosh a video, and the browser and desktop versions." />
-    <meta name="twitter:image" content="https://dmosh.com/examples/flower-comparison.jpg" />
+    <meta name="twitter:image" content="https://dmosh.com/examples/flower-comparison.jpg?v=shuffle35" />
     <meta name="twitter:image:alt" content="Flower footage before and after processing in dmosh." />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
@@ -37,7 +37,7 @@
         "description": "How dmosh works, what datamoshing does to video, and how to use the free browser editor or native desktop app.",
         "inLanguage": "en",
         "isPartOf": { "@id": "https://dmosh.com/#website" },
-        "primaryImageOfPage": "https://dmosh.com/examples/flower-comparison.jpg",
+        "primaryImageOfPage": "https://dmosh.com/examples/flower-comparison.jpg?v=shuffle35",
         "about": {
           "@type": "SoftwareApplication",
           "@id": "https://dmosh.com/#software",
@@ -80,9 +80,9 @@
       <figure class="video-comparison" data-video-comparison>
         <div class="comparison-stage">
           <video data-comparison-video muted loop playsinline preload="metadata" width="1920" height="540" aria-hidden="true" tabindex="-1">
-            <source src="/examples/flower-comparison.mp4" type="video/mp4" />
+            <source src="/examples/flower-comparison.mp4?v=shuffle35" type="video/mp4" />
           </video>
-          <img src="/examples/flower-comparison.jpg" width="960" height="540" alt="Flower footage before processing on the left and after datamoshing on the right." />
+          <img src="/examples/flower-comparison.jpg?v=shuffle35" width="960" height="540" alt="Flower footage before processing on the left and after datamoshing on the right." />
           <canvas data-comparison-canvas width="960" height="540" role="img" aria-label="Flower footage before and after datamoshing" hidden></canvas>
           <div class="comparison-divider" data-comparison-divider aria-hidden="true" hidden>
             <span class="comparison-grip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m8 8-4 4 4 4m8-8 4 4-4 4" /></svg></span>
@@ -100,7 +100,7 @@
 
       <h2>How to datamosh a video</h2>
       <p>Drop a clip into the Source panel, choose an effect, and press Mosh. Play or download the result. Amount adjusts the effect where available; Range selects part of a single clip.</p>
-      <p>To reproduce the example above, load the <a href="/examples/flower-source.mp4" download>source clip</a> in the <a href="/">editor</a>. Select <strong>P-frame duplication</strong>, set <strong>Amount</strong> to <strong>70 smear</strong>, leave <strong>Range</strong> at <strong>whole clip</strong> and <strong>Keep audio</strong> off, then press Mosh. <a href="/examples/flower-result.mp4" download>Download the rendered result</a>. The comparison holds original frames to match the repeated frames in the output.</p>
+      <p>To reproduce the example above, load the <a href="/examples/flower-source.mp4?v=shuffle35" download>source clip</a> in the <a href="/">editor</a>. Select <strong>P-frame shuffle</strong>, set <strong>Amount</strong> to <strong>35 chaos</strong>, leave <strong>Range</strong> at <strong>whole clip</strong> and <strong>Keep audio</strong> off, then press Mosh. <a href="/examples/flower-result.mp4?v=shuffle35" download>Download the rendered result</a>.</p>
       <p>For a transition, select I-frame removal and load clips A and B. Keep audio includes sound from the source; transitions use audio from clip A.</p>
 
       <h2>Effects</h2>
