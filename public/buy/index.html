@@ -3,8 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Buy dmosh desktop</title>
-    <meta name="description" content="Buy the native dmosh desktop build — signed, fast, large-file ready. Or compile it yourself for free." />
+    <title>dmosh Desktop — Datamoshing Software for Mac, Windows &amp; Linux</title>
+    <meta name="description" content="Datamosh videos with dmosh desktop for Mac, Windows and Linux. $19 once, with a 10-mosh trial. Try the free browser editor or build from source for free." />
+    <link rel="canonical" href="https://dmosh.com/buy/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="dmosh" />
+    <meta property="og:title" content="dmosh Desktop — Datamoshing Software for Mac, Windows &amp; Linux" />
+    <meta property="og:description" content="Native desktop datamoshing for Mac, Windows and Linux. $19 one-time license, a 10-mosh trial, and a free browser editor." />
+    <meta property="og:url" content="https://dmosh.com/buy/" />
+    <meta property="og:image" content="https://dmosh.com/buy/hero.jpg" />
+    <meta property="og:image:alt" content="A video datamoshed with dmosh" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="dmosh Desktop — Datamoshing Software" />
+    <meta name="twitter:description" content="Datamosh videos on Mac, Windows and Linux. $19 once, with a 10-mosh trial. The browser editor is free." />
+    <meta name="twitter:image" content="https://dmosh.com/buy/hero.jpg" />
+    <meta name="twitter:image:alt" content="A video datamoshed with dmosh" />
     <link rel="icon" href="../favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="../favicon-32.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -13,167 +26,71 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <!--
-      ============================================================================
-      TO GO LIVE: set CHECKOUT_URL below to your payment link.
-      Recommended providers (merchant-of-record → they handle VAT/tax + delivery):
-        • Lemon Squeezy / Polar / Paddle / Gumroad — create a "digital product",
-          upload the signed app build(s), set the price, copy the buy/checkout URL.
-      LICENSE KEYS: the app verifies offline Ed25519 keys minted by `licctl sign`.
-        Two ways to fulfil them:
-          (a) Use the store's own license keys + an online check (simplest), or
-          (b) mint a licctl key per sale via the store's purchase webhook and
-              email it (keeps the keys fully offline). See src-tauri/src/license.rs.
-      Also set the price text (data-price) and the DOWNLOAD note to match.
-      ============================================================================
-    -->
-    <style>
-      :root {
-        --accent: #ff5135;
-        --ink: #1a1a1a;
-        --muted: #6b7280;
-        --line: #e5e5e5;
-        --bg: #fafafa;
+    <link rel="stylesheet" href="/site.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "@id": "https://dmosh.com/buy/#software",
+        "name": "dmosh desktop",
+        "url": "https://dmosh.com/buy/",
+        "description": "Desktop datamoshing software for macOS, Windows and Linux, with native video processing, a 10-mosh trial and a one-time license.",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": ["macOS", "Windows", "Linux"],
+        "image": "https://dmosh.com/buy/hero.jpg",
+        "license": "https://github.com/cbassuarez/dmosh/blob/main/LICENSE",
+        "offers": {
+          "@type": "Offer",
+          "price": "19.00",
+          "priceCurrency": "USD",
+          "url": "https://dmosh.com/buy/"
+        }
       }
-      * { box-sizing: border-box; }
-      html, body { margin: 0; }
-      body {
-        background: var(--bg);
-        color: var(--ink);
-        font-family: 'IBM Plex Sans', system-ui, sans-serif;
-        -webkit-font-smoothing: antialiased;
-        line-height: 1.5;
-      }
-      .mono { font-family: 'IBM Plex Mono', monospace; }
-      header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 14px 20px;
-        border-bottom: 1px solid var(--line);
-        background: #fff;
-      }
-      header .brand { font-family: 'IBM Plex Mono', monospace; font-weight: 600; font-size: 15px; }
-      header a { color: var(--muted); text-decoration: none; font-size: 13px; }
-      header a:hover { color: var(--ink); }
-      main { max-width: 620px; margin: 0 auto; padding: 48px 20px 64px; }
-      h1 { font-size: 30px; line-height: 1.15; margin: 0 0 10px; letter-spacing: -0.01em; }
-      .lede { color: var(--muted); font-size: 16px; margin: 0 0 28px; }
-      .hero {
-        border-radius: 14px;
-        overflow: hidden;
-        border: 1px solid var(--line);
-        background: #000;
-        aspect-ratio: 16 / 9;
-        margin: 0 0 28px;
-        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.08);
-      }
-      .hero video { width: 100%; height: 100%; object-fit: cover; display: block; }
-      .card {
-        border: 1px solid var(--line);
-        border-radius: 12px;
-        background: #fff;
-        padding: 22px;
-        margin-bottom: 20px;
-        transition: border-color 0.18s ease, box-shadow 0.18s ease;
-      }
-      .card:hover { border-color: #d6d6d6; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.05); }
-      .price { display: flex; align-items: baseline; gap: 8px; margin-bottom: 16px; }
-      .price b { font-size: 30px; font-weight: 600; }
-      .price span { color: var(--muted); font-size: 14px; }
-      .buy {
-        display: block;
-        text-align: center;
-        background: var(--accent);
-        color: #fff;
-        text-decoration: none;
-        font-weight: 600;
-        font-size: 15px;
-        padding: 13px 16px;
-        border-radius: 9px;
-        transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
-      }
-      .buy:hover { transform: translateY(-1px); filter: saturate(1.08); box-shadow: 0 10px 26px rgba(255, 81, 53, 0.32); }
-      .buy:active { transform: translateY(0); }
-      .trial { text-align: center; color: var(--muted); font-size: 12px; margin-top: 12px; }
-      .trial a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
-      .trial a:hover { color: var(--accent); }
-      .free a, .footer-link { transition: color 0.15s ease; }
-      ul { list-style: none; padding: 0; margin: 0; }
-      ul li { padding: 7px 0 7px 26px; position: relative; font-size: 14px; border-top: 1px solid var(--line); }
-      ul li:first-child { border-top: none; }
-      ul li::before { content: '→'; position: absolute; left: 0; color: var(--accent); }
-      h2 { font-size: 13px; text-transform: none; color: var(--muted); font-weight: 600; margin: 0 0 12px; }
-      .steps { counter-reset: step; }
-      .steps li { padding-left: 30px; }
-      .steps li::before { counter-increment: step; content: counter(step); color: var(--accent); font-family: 'IBM Plex Mono', monospace; font-weight: 600; }
-      .free { color: var(--muted); font-size: 14px; }
-      .free a { color: var(--ink); }
-      code { font-family: 'IBM Plex Mono', monospace; background: #f0f0ef; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
-      footer { text-align: center; color: var(--muted); font-size: 12px; padding: 24px; border-top: 1px solid var(--line); }
-      footer a { color: var(--muted); }
-    </style>
+    </script>
   </head>
-  <body>
-    <header>
-      <span class="brand">dmosh</span>
-      <a href="../">← back to the web app</a>
+  <body class="document-page">
+    <header class="site-header">
+      <div class="site-identity">
+        <a class="site-brand" href="/" aria-label="dmosh editor">dmosh</a>
+        <span class="site-separator" aria-hidden="true"></span>
+        <span class="site-description">desktop datamosher</span>
+      </div>
+      <nav class="site-nav" aria-label="dmosh links">
+        <a class="site-link" href="/about/">about</a>
+        <a class="site-link" href="/buy/" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m4-5 5 5 5-5"/></svg> desktop build</a>
+        <a class="site-link" href="https://github.com/cbassuarez/dmosh/releases/latest" data-release-label>releases</a>
+        <a class="site-link site-source" href="https://github.com/cbassuarez/dmosh" aria-label="dmosh on GitHub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4M9 18c-4.51 2-5-2-7-2"/></svg></a>
+        <span class="site-tech">native ffmpeg · rust engine · mpeg4/avi</span>
+      </nav>
     </header>
 
-    <main>
-      <div class="hero">
-        <video src="hero.mp4" poster="hero.jpg" autoplay muted loop playsinline></video>
-      </div>
+    <main class="document">
       <h1>dmosh desktop</h1>
-      <p class="lede">
-        The same datamosher, native. It uses your machine's ffmpeg instead of the in-browser
-        WebAssembly one — so it's much faster and handles large files the browser can't.
-      </p>
+      <p>Datamoshing software for Mac, Windows and Linux. It uses native ffmpeg for frame-based effects and larger files, with the same controls as the <a href="/">free browser editor</a>.</p>
 
-      <div class="card">
-        <div class="price">
-          <b data-price>$19</b>
-          <span>one-time · all platforms · free updates</span>
-        </div>
-        <a class="buy" id="checkout" href="https://buy.stripe.com/28EaEY2me5xXaML6Fbg7e00">Buy dmosh desktop</a>
-        <p class="trial">
-          <a href="../">Try it free in your browser</a> — or the desktop app gives a 10-mosh trial before you buy.
-        </p>
-      </div>
+      <figure>
+        <video autoplay muted loop playsinline preload="metadata" poster="/buy/hero.jpg" width="640" height="360" aria-label="dmosh video demo">
+          <source src="/buy/hero.mp4" type="video/mp4" />
+          <a href="/buy/hero.mp4">View the demo video</a>
+        </video>
+        <figcaption>Video processed with dmosh</figcaption>
+      </figure>
 
-      <div class="card">
-        <h2>What you get</h2>
-        <ul>
-          <li>A signed, ready-to-run build for macOS, Windows, and Linux</li>
-          <li>Native speed and large-file support (no browser memory ceiling)</li>
-          <li>A one-time license key — no subscription, no account</li>
-          <li>Free updates within the major version</li>
-        </ul>
-      </div>
+      <h2>Download and license</h2>
+      <p>The prebuilt app costs <strong data-price>$19</strong> USD as a one-time purchase for all three platforms. Updates within the major version are included.</p>
+      <p><a id="checkout" class="purchase-cta" href="https://buy.stripe.com/28EaEY2me5xXaML6Fbg7e00">Buy dmosh desktop</a></p>
+      <p>The desktop build starts with a 10-mosh trial. A license key unlocks continued use without a subscription or dmosh account.</p>
+      <p>After checkout, you'll receive a download link and license key by email. Install the app and paste in your key to activate it. License verification works offline.</p>
 
-      <div class="card">
-        <h2>How it works</h2>
-        <ul class="steps">
-          <li>Buy above — you'll get a download link and a license key by email.</li>
-          <li>Open dmosh desktop. It starts in a free trial.</li>
-          <li>Paste your key into the app to activate. Done — offline, forever.</li>
-        </ul>
-      </div>
-
-      <div class="card">
-        <h2>Rather not pay?</h2>
-        <p class="free">
-          dmosh is open source (MIT). A self-built copy is <strong>fully featured, no key</strong> —
-          paying just saves you the toolchain and funds development. Build it with
-          <code>npm run tauri:build</code> —
-          <a href="https://github.com/cbassuarez/dmosh#desktop-app">instructions here</a>.
-        </p>
-      </div>
+      <h2>Free options</h2>
+      <p>The <a href="/">browser editor</a> is free and processes video on your device. Short clips work best; large files can exceed browser memory.</p>
+      <p>For desktop use without a purchase, <a href="https://github.com/cbassuarez/dmosh#desktop-app">build dmosh from source</a>. The MIT-licensed source is fully featured when self-built and does not require a license key. Paying for a prebuilt copy saves the build step and supports development.</p>
+      <footer>
+        <a href="/about/">About dmosh</a> ·
+        <a href="https://github.com/cbassuarez/dmosh">GitHub</a> · open source (MIT) ·
+        <a href="/">Free online datamosher</a>
+      </footer>
     </main>
-
-    <footer>
-      <a href="https://github.com/cbassuarez/dmosh">GitHub</a> · open source (MIT) ·
-      <a href="../">dmosh web app</a>
-    </footer>
+    <script type="module" src="/site.js"></script>
   </body>
 </html>

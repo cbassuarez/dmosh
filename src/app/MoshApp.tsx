@@ -41,8 +41,8 @@ const RANDOMIZED: ReadonlySet<MoshEffect> = new Set<MoshEffect>(['shuffle'])
 const SOFT_SIZE_WARN = 40 * 1024 * 1024
 const GITHUB_URL = 'https://github.com/cbassuarez/dmosh'
 const RELEASE_URL = `${GITHUB_URL}/releases/latest`
-const DESKTOP_URL = `${GITHUB_URL}#desktop-app`
-const BUY_URL = 'https://dmosh.com/buy'
+const BUY_URL = 'https://dmosh.com/buy/'
+const ABOUT_URL = 'https://dmosh.com/about/'
 const SPONSOR_URL = 'https://github.com/sponsors/cbassuarez'
 
 // Open a URL in the system browser. The Tauri webview blocks `target=_blank` /
@@ -277,34 +277,38 @@ export default function MoshApp() {
 
   return (
     <div style={accentVars} className="flex h-screen flex-col bg-neutral-50 text-neutral-800">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 bg-white px-4 py-2.5">
-        <div className="flex items-baseline gap-2.5">
-          <span className="font-mono text-sm font-semibold tracking-tight text-neutral-900">dmosh</span>
-          <span className="h-3.5 w-px bg-neutral-300" />
-          <span className="text-xs text-neutral-500">browser datamosher</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setDesktopOpen(true)}
-            title={isDesktop ? 'About dmosh' : 'Native desktop build — faster, larger files. Buy it prebuilt or compile the source yourself.'}
-            className="hidden items-center gap-1 rounded border border-neutral-200 bg-neutral-50 px-2 font-mono text-[10px] text-neutral-600 transition-colors hover:border-neutral-300 hover:text-neutral-900 sm:inline-flex sm:h-6"
-          >
-            {isDesktop ? (
-              <>
-                <Info size={11} /> about
-              </>
-            ) : (
-              <>
-                <Download size={11} /> desktop build
-              </>
-            )}
-          </button>
+      <header className="site-header">
+        <h1 className="site-identity">
+          <span className="site-brand">dmosh</span>
+          <span aria-hidden className="site-separator" />
+          <span className="site-description">{isDesktop ? 'desktop datamosher' : 'free online datamosher'}</span>
+        </h1>
+        <nav aria-label="dmosh links" className="site-nav">
+          {!isDesktop && (
+            <>
+              <a href="/about/" target="_blank" rel="noopener" className="site-link">
+                about
+              </a>
+              <a href="/buy/" target="_blank" rel="noopener" className="site-link">
+                <Download size={14} aria-hidden /> desktop build
+              </a>
+            </>
+          )}
+          {isDesktop && (
+            <button
+              type="button"
+              onClick={() => setDesktopOpen(true)}
+              title="About dmosh"
+              className="site-link"
+            >
+              <Info size={14} /> about
+            </button>
+          )}
           <a
             href={RELEASE_URL}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-6 items-center rounded border border-neutral-200 bg-neutral-50 px-2 font-mono text-[10px] text-neutral-600 transition-colors hover:border-neutral-300 hover:text-neutral-900"
+            className="site-link"
           >
             release {releaseVersion}
           </a>
@@ -313,15 +317,21 @@ export default function MoshApp() {
             target="_blank"
             rel="noreferrer"
             aria-label="dmosh on GitHub"
-            className="inline-flex h-6 w-6 items-center justify-center rounded border border-neutral-200 bg-neutral-50 text-neutral-500 transition-colors hover:border-neutral-300 hover:text-neutral-900"
+            className="site-link site-source"
           >
             <Github size={14} />
           </a>
-          <span className="hidden font-mono text-[10px] text-neutral-400 sm:block">
+          <span className="site-tech">
             {isDesktop ? 'native ffmpeg · rust engine · mpeg4/avi' : 'ffmpeg.wasm · webcodecs · mpeg4/avi'}
           </span>
-        </div>
+        </nav>
       </header>
+
+      {!isDesktop && (
+        <p className="shrink-0 border-b border-neutral-200 bg-white px-4 py-2 text-base leading-snug text-neutral-500">
+          Datamosh video with P-frame blooms, melting transitions and optical-flow warping. Free in your browser.
+        </p>
+      )}
 
       <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[340px_1fr]">
         {/* controls */}
@@ -537,12 +547,7 @@ export default function MoshApp() {
         </main>
       </div>
 
-      {desktopOpen &&
-        (isDesktop ? (
-          <AboutModal version={releaseVersion} onClose={() => setDesktopOpen(false)} />
-        ) : (
-          <DesktopModal onClose={() => setDesktopOpen(false)} />
-        ))}
+      {desktopOpen && <AboutModal version={releaseVersion} onClose={() => setDesktopOpen(false)} />}
     </div>
   )
 }
@@ -590,54 +595,11 @@ function AboutModal({ version, onClose }: { version: string; onClose: () => void
           <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-md border border-neutral-200 px-3 py-2.5 text-[13px] text-neutral-800 transition-colors hover:border-neutral-300">
             <Github size={14} /> Source on GitHub
           </a>
+          <a href={ABOUT_URL} target="_blank" rel="noopener" className="flex items-center gap-2 rounded-md border border-neutral-200 px-3 py-2.5 text-[13px] text-neutral-800 transition-colors hover:border-neutral-300">
+            <Info size={14} /> About datamoshing with dmosh
+          </a>
         </div>
         <p className="mt-3 text-center text-[10px] text-neutral-400">built by hand · funded by you</p>
-      </div>
-    </div>
-  )
-}
-
-function DesktopModal({ onClose }: { onClose: () => void }) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-    >
-      <div className="w-full max-w-md rounded-lg border border-neutral-200 bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold text-neutral-900">dmosh desktop</h2>
-            <p className="mt-1 text-[12px] leading-relaxed text-neutral-500">
-              The native build uses your machine's ffmpeg instead of WebAssembly — much faster, and it
-              handles large files the browser can't. Same app, two ways to get it.
-            </p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="shrink-0 text-neutral-400 hover:text-neutral-700">
-            <X size={16} />
-          </button>
-        </div>
-        <div className="mt-4 grid gap-2">
-          <a href={BUY_URL} target="_blank" rel="noreferrer" className="rounded-md border border-neutral-200 p-3 transition-colors hover:border-neutral-300">
-            <div className="flex items-center justify-between">
-              <span className="text-[13px] font-medium text-neutral-900">Buy the prebuilt app</span>
-              <span className="rounded px-1.5 py-0.5 text-[10px] font-medium text-white" style={{ background: 'var(--accent)' }}>paid</span>
-            </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-neutral-500">
-              Signed, auto-updating, ready to run. Free trial, then a one-time license key. Funds development.
-            </p>
-          </a>
-          <a href={DESKTOP_URL} target="_blank" rel="noreferrer" className="rounded-md border border-neutral-200 p-3 transition-colors hover:border-neutral-300">
-            <div className="flex items-center justify-between">
-              <span className="text-[13px] font-medium text-neutral-900">Compile it yourself</span>
-              <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-neutral-600">free</span>
-            </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-neutral-500">
-              Same app, fully featured, no key. Needs Node + Rust + ffmpeg. Build steps in the README.
-            </p>
-          </a>
-        </div>
       </div>
     </div>
   )
