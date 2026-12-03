@@ -1,5 +1,6 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
 import { getFFmpeg } from './ffmpeg'
+import { resolveCodecCompression } from './codecCompression'
 import { BT709_ARGS, execChecked, fitVideoFilter, prepareMoshSource, restoreSourceAudio, validateTrim, type ClipTrim } from './mediaPreparation'
 import { parseAvi, writeAvi, type AviChunk } from './avi'
 import {
@@ -32,6 +33,8 @@ export interface MoshOptions {
   effect: MoshEffect
   /** 0..1. Drives keyframe-drop probability, repeat density, or scramble amount. */
   intensity?: number
+  /** MPEG-4 compression (integer qscale4..9), independent of effect amount. Omit for legacy amount-linked encoding. */
+  compression?: number
   /** Cap the longest edge during transcode (keeps ffmpeg.wasm fast + in memory). */
   maxDimension?: number
   /** Mux the source clip's audio back into the result. */
@@ -73,9 +76,9 @@ const GOP: Record<MoshEffect, number> = {
   flow: 12, // unused (flow runs on the GPU engine), present to satisfy the map
 }
 
-/** Map an amount (0..1) to an mpeg4 qscale — more amount = grittier mosh. */
-function qscaleFor(intensity: number): number {
-  return 4 + Math.round(Math.max(0, Math.min(1, intensity)) * 5) // 4..9
+/** Explicit compression decouples the codec from effect amount; old callers retain their original encoding. */
+function qscaleFor(intensity: number, compression?: number): number {
+  return resolveCodecCompression(intensity, compression)
 }
 
 async function fileBytes(file: File): Promise<Uint8Array> {
@@ -224,7 +227,7 @@ export async function datamosh(
   const keepAudio = options.keepAudio ?? false
   const targets: DropTargets = { i: options.dropI ?? true, p: options.dropP ?? false }
   const gop = GOP[options.effect]
-  const qscale = qscaleFor(intensity)
+  const qscale = qscaleFor(intensity, options.compression)
   if (!inputs[0]) throw new Error('Load a video before rendering.')
   const trim = options.effect === 'transition' ? undefined : validateTrim(options.trim)
   const ff = await getFFmpeg()
@@ -248,7 +251,7 @@ export async function datamosh(
     )
 
     onProgress?.(0.8, 'Moshing')
-    // The transition's Amount slider drives the bleed length into clip B.
+    // The removal-window control sets the affected leading portion of clip B.
     const moshed = writeAvi(a.head, transition(a.chunks, b.chunks, targets, intensity))
 
     onProgress?.(0.82, 'Encoding')

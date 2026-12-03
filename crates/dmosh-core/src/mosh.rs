@@ -19,6 +19,10 @@ pub struct MoshOptions {
     pub effect: String,
     #[serde(default = "default_intensity")]
     pub intensity: f32,
+    /// MPEG-4 qscale4..9, independent of the effect amount. None preserves the
+    /// original amount-linked encoding used by legacy API callers.
+    #[serde(default)]
+    pub compression: Option<f32>,
     #[serde(default = "default_max_dim")]
     pub max_dimension: u32,
     #[serde(default)]
@@ -80,7 +84,14 @@ fn gop_for(effect: &str) -> u32 {
         9999
     }
 }
-fn qscale_for(intensity: f32) -> u32 {
+fn qscale_for(intensity: f32, compression: Option<f32>) -> u32 {
+    if let Some(value) = compression {
+        return if value.is_finite() {
+            value.round().clamp(4.0, 9.0) as u32
+        } else {
+            8
+        };
+    }
     4 + (clamp01(intensity) * 5.0).round() as u32
 }
 
@@ -335,7 +346,7 @@ pub fn mosh(
     let dir = unique_workdir()?;
     let out = dir.join("out.mp4");
     let gop = gop_for(&opts.effect);
-    let qscale = qscale_for(opts.intensity);
+    let qscale = qscale_for(opts.intensity, opts.compression);
     let targets = DropTargets {
         i: opts.drop_i,
         p: opts.drop_p,
@@ -411,6 +422,7 @@ mod tests {
         MoshOptions {
             effect: effect.into(),
             intensity: 0.7,
+            compression: None,
             max_dimension: 160,
             keep_audio,
             seed: default_seed(),
@@ -419,6 +431,55 @@ mod tests {
             drop_i: true,
             drop_p: false,
             repeat: None,
+        }
+    }
+
+    #[test]
+    fn compression_is_independent_of_effect_amount() {
+        for effect in [
+            "bloom",
+            "bloomBurst",
+            "shuffle",
+            "stutter",
+            "sort",
+            "reverse",
+            "transition",
+        ] {
+            let mut opts = options(effect, false);
+            opts.compression = Some(8.0);
+            for intensity in [0.0, 0.35, 0.7, 1.0] {
+                opts.intensity = intensity;
+                assert_eq!(
+                    qscale_for(opts.intensity, opts.compression),
+                    8,
+                    "{effect} amount {intensity}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compression_snaps_clamps_and_handles_non_finite_values() {
+        for (input, expected) in [
+            (3.0, 4),
+            (4.0, 4),
+            (6.49, 6),
+            (6.5, 7),
+            (8.0, 8),
+            (9.0, 9),
+            (12.0, 9),
+            (f32::NAN, 8),
+            (f32::INFINITY, 8),
+            (f32::NEG_INFINITY, 8),
+        ] {
+            assert_eq!(qscale_for(0.0, Some(input)), expected);
+        }
+    }
+
+    #[test]
+    fn compression_omitted_preserves_legacy_amount_mapping() {
+        for (amount, expected) in [(0.0, 4), (0.7, 8), (1.0, 9)] {
+            assert_eq!(qscale_for(amount, None), expected);
         }
     }
 

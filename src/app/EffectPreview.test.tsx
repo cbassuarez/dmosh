@@ -9,7 +9,7 @@ vi.mock('../mosh/processQueue', () => ({ processMoshQueued: mocks.process }))
 const clip = new File(['phone footage'], 'phone.mov', { type: 'video/quicktime' })
 const props = {
   clipA: clip, sourceUrl: 'blob:source', effect: 'bloom' as const,
-  intensity: 0.7, range: { start: 0.4, end: 0.6 }, trim: { start: 4, end: 6 },
+  intensity: 0.7, compression: 8, range: { start: 0.4, end: 0.6 }, trim: { start: 4, end: 6 },
   repeat: 4, dropI: true, dropP: false, seed: 42,
 }
 const finished = new Blob(['finished'])
@@ -37,8 +37,22 @@ describe('effect preview requests', () => {
     view.rerender(<EffectPreview {...props} intensity={0.9} />)
     await advance()
     expect(mocks.process).toHaveBeenCalledOnce()
-    expect(mocks.process.mock.calls[0][1]).toMatchObject({ intensity: 0.9, preview: true, trim: { start: 4, end: 6 }, maxDimension: 360, keepAudio: false })
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ intensity: 0.9, compression: 8, preview: true, trim: { start: 4, end: 6 }, maxDimension: 360, keepAudio: false })
     expect(view.container.querySelector('video')?.src).toBe('blob:preview-1')
+  })
+
+  it('invalidates a completed preview when compression changes without altering effect amount', async () => {
+    const view = render(<EffectPreview {...props} />)
+    await advance()
+    view.rerender(<EffectPreview {...props} compression={6} />)
+    await advance()
+    expect(mocks.process).toHaveBeenCalledTimes(2)
+    expect(mocks.process.mock.calls.map((call) => call[1])).toEqual([
+      expect.objectContaining({ intensity: 0.7, compression: 8 }),
+      expect.objectContaining({ intensity: 0.7, compression: 6 }),
+    ])
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-1')
+    expect(view.container.querySelector('video')?.src).toBe('blob:preview-2')
   })
 
   it('does not retry a genuine failure until explicitly asked', async () => {

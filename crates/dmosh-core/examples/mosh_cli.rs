@@ -11,11 +11,15 @@ fn main() {
     }
     let input = PathBuf::from(&args[1]);
     let effect = args.get(2).cloned().unwrap_or_else(|| "bloom".to_string());
-    let output = args.get(3).cloned().unwrap_or_else(|| "/tmp/dmosh_out.mp4".to_string());
+    let output = args
+        .get(3)
+        .cloned()
+        .unwrap_or_else(|| "/tmp/dmosh_out.mp4".to_string());
 
     let opts = MoshOptions {
         effect,
         intensity: 0.7,
+        compression: None,
         max_dimension: 480,
         keep_audio: false,
         seed: 0x6d6f_7368,
@@ -26,7 +30,9 @@ fn main() {
         repeat: None,
     };
 
-    match mosh(&[input], &opts, &|p, phase| eprintln!("{:>3.0}%  {phase}", p * 100.0)) {
+    match mosh(&[input], &opts, &|p, phase| {
+        eprintln!("{:>3.0}%  {phase}", p * 100.0)
+    }) {
         Ok(path) => {
             std::fs::copy(&path, &output).expect("copy output");
             println!("wrote {output}");

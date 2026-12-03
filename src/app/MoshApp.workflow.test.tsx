@@ -123,14 +123,14 @@ describe('phone footage workflow state', () => {
     expect(screen.getByRole('button', { name: 'kept' }).hasAttribute('disabled')).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: 'P-frame shuffle' }))
-    fireEvent.change(screen.getByRole('slider', { name: 'Amount' }), { target: { value: '0.35' } })
+    fireEvent.change(screen.getByRole('slider', { name: 'Shuffle group size' }), { target: { value: '6' } })
     fireEvent.click(screen.getByRole('button', { name: 'Mosh' }))
     await screen.findByRole('button', { name: 'current · 2' })
     const secondUrl = download().getAttribute('href')
     expect(secondUrl).not.toBe(firstUrl)
     expect(download().getAttribute('download')).toBe('dmosh-shuffle-take-2.mp4')
-    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'bloom', intensity: 0.7 })
-    expect(mocks.process.mock.calls[1][1]).toMatchObject({ effect: 'shuffle', intensity: 0.35 })
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'bloom', intensity: 2 / 3, compression: 8 })
+    expect(mocks.process.mock.calls[1][1]).toMatchObject({ effect: 'shuffle', intensity: 2 / 7, compression: 8 })
     expect(Object.isFrozen(mocks.process.mock.calls[0][1])).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: 'compare' }))
@@ -158,6 +158,31 @@ describe('phone footage workflow state', () => {
     await moshBrowser()
     expect(mocks.process.mock.calls[0][1]).toMatchObject({ trim: { start: 4, end: 6 }, range: { start: 0.4, end: 0.6 } })
     expect(Object.isFrozen(mocks.process.mock.calls[0][1].trim)).toBe(true)
+  })
+
+  it('remembers actual units per effect and keeps codec compression independent', async () => {
+    render(<MoshApp />)
+    expect(screen.queryByRole('slider', { name: 'Amount' })).toBeNull()
+    const repetition = screen.getByRole('slider', { name: 'Frame repetition' }) as HTMLInputElement
+    expect([repetition.min, repetition.max, repetition.step, repetition.value]).toEqual(['2', '5', '1', '4'])
+    fireEvent.change(repetition, { target: { value: '3' } })
+    const compressionSection = screen.getByText('Codec compression', { selector: 'summary' })
+    fireEvent.click(compressionSection)
+    const compressionSlider = document.querySelector('input[aria-label="Codec compression"]')!
+    fireEvent.change(compressionSlider, { target: { value: '6' } })
+    fireEvent.click(screen.getByRole('button', { name: 'P-frame shuffle' }))
+    expect((screen.getByRole('slider', { name: 'Shuffle group size' }) as HTMLInputElement).value).toBe('3')
+    fireEvent.change(screen.getByRole('slider', { name: 'Shuffle group size' }), { target: { value: '6' } })
+    fireEvent.click(screen.getByRole('button', { name: 'P-frame duplication' }))
+    expect((screen.getByRole('slider', { name: 'Frame repetition' }) as HTMLInputElement).value).toBe('3')
+    fireEvent.click(screen.getByRole('button', { name: 'P-frame shuffle' }))
+    expect((screen.getByRole('slider', { name: 'Shuffle group size' }) as HTMLInputElement).value).toBe('6')
+    await importPhone()
+    await moshBrowser()
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'shuffle', intensity: 2 / 7, compression: 6 })
+    fireEvent.click(screen.getByRole('button', { name: 'Residual sort' }))
+    await moshBrowser()
+    expect(mocks.process.mock.calls[1][1]).toMatchObject({ effect: 'sort', compression: 6 })
   })
 
   it('saves kept and current desktop takes independently with their own filenames', async () => {

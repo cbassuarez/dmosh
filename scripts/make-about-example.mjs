@@ -3,7 +3,8 @@
 // DMOSH_EXAMPLE_CHROMIUM=/path/to/chromium \
 // node scripts/make-about-example.mjs <local-preview-url> <raw-source-path> [start-seconds]
 // Optional DMOSH_EXAMPLE_OUTPUT_DIR overrides public/examples for private proof.
-// Optional DMOSH_EXAMPLE_AMOUNT changes the real UI Amount (default 35).
+// Optional DMOSH_EXAMPLE_AMOUNT maps a legacy 0–100 recipe to the labelled
+// shuffle-group and codec-compression controls (default 35 → 6 frames / 6).
 // Existing assets are preserved; new files are copied only after validation.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -23,6 +24,9 @@ const startSeconds = Number(process.argv[4] ?? 0)
 assert(Number.isFinite(startSeconds) && startSeconds >= 0, 'Start seconds must be nonnegative.')
 const amountPercent = Number(process.env.DMOSH_EXAMPLE_AMOUNT ?? 35)
 assert(Number.isInteger(amountPercent) && amountPercent >= 0 && amountPercent <= 100, 'Amount must be an integer from 0 to 100.')
+const shuffleGroupSize = Math.max(1, Math.round(8 - 7 * amountPercent / 100))
+const compression = 4 + Math.round(5 * amountPercent / 100)
+const engineIntensity = (8 - shuffleGroupSize) / 7
 assert(process.env.DMOSH_EXAMPLE_CREDIT_JSON, 'Supply confirmed source credit as DMOSH_EXAMPLE_CREDIT_JSON.')
 const credit = JSON.parse(process.env.DMOSH_EXAMPLE_CREDIT_JSON)
 for (const field of ['title', 'creator', 'license']) assert(typeof credit[field] === 'string' && credit[field].trim(), `Source credit needs ${field}.`)
@@ -91,14 +95,20 @@ try {
   const startButton = page.getByRole('dialog').getByRole('button', { name: 'Start', exact: true })
   if (await startButton.isVisible()) { await startButton.click(); onboardingDismissed = true }
   await effectButton.click()
-  const amount = page.getByRole('slider', { name: 'Amount', exact: true })
-  await amount.focus()
-  await amount.press('Home')
-  for (let i = 0; i < amountPercent; i += 1) await amount.press('ArrowRight')
-  assert.equal(await amount.inputValue(), String(amountPercent / 100))
+  const groups = page.getByRole('slider', { name: 'Shuffle group size', exact: true })
+  await groups.press('Home')
+  for (let i = 1; i < shuffleGroupSize; i += 1) await groups.press('ArrowRight')
+  assert.equal(await groups.inputValue(), String(shuffleGroupSize))
+  await page.locator('summary').filter({ hasText: 'Codec compression' }).click()
+  const codec = page.getByRole('slider', { name: 'Codec compression', exact: true })
+  await codec.press('Home')
+  for (let i = 4; i < compression; i += 1) await codec.press('ArrowRight')
+  assert.equal(await codec.inputValue(), String(compression))
   assert.equal(await page.getByRole('slider', { name: 'Mosh start', exact: true }).inputValue(), '0')
   assert.equal(await page.getByRole('slider', { name: 'Mosh end', exact: true }).inputValue(), '100')
-  assert.equal(await page.getByRole('button', { name: 'Keep audio', exact: true }).locator('span').count(), 1)
+  const audio = page.getByRole('button', { name: 'Keep audio', exact: true })
+  if (await audio.getAttribute('aria-pressed') === 'true') await audio.click()
+  assert.equal(await audio.getAttribute('aria-pressed'), 'false')
   const scriptURLs = await page.locator('script[src]').evaluateAll(scripts => scripts.map(script => script.src))
   engineAssets = scriptURLs.map(url => new URL(url).pathname)
   support = { codecEngine: 'ffmpeg.wasm' }
@@ -201,8 +211,8 @@ const manifest = {
     comparison: `One H.264 stream, original LEFT/result RIGHT, 1920×540; result color conversion before pairing: ${resultPairFilter}; shared BT.709/tv; no labels/HUD/text; recompressed at CRF25. No orientation correction.`,
     posters: `Frame at ${posterTime}s of the paired timeline; source poster is the same normal-speed source moment. Comparison poster is clean-left/result-right at matching image coordinates, 960×540.`,
   },
-  recipe: { effect: 'P-frame shuffle', amount: `${amountPercent} chaos`, range: 'whole clip', keepAudio: false, seed, startSeconds, durationSeconds },
-  engineOptions: { effect: 'shuffle', intensity: amountPercent / 100, seed, range: { start: 0, end: 1 }, keepAudio: false, maxDimension: 960 },
+  recipe: { effect: 'P-frame shuffle', shuffleGroupSize: `${shuffleGroupSize} frames`, compression, range: 'whole section', keepAudio: false, seed, startSeconds, durationSeconds },
+  engineOptions: { effect: 'shuffle', intensity: engineIntensity, compression, seed, range: { start: 0, end: 1 }, keepAudio: false, maxDimension: 960 },
   browserVersion, engineAssets, onboardingDismissed, support, wasmCoreRequests: wasmCoreRequests.map(url => new URL(url).pathname),
   checkoutCommit: run('git', ['rev-parse', 'HEAD']), ffmpegVersion: run('ffmpeg', ['-version']).split('\n')[0],
   timing: { sourceFrameCount, resultFrameCount: expectedFrames, comparisonFrameCount: expectedFrames, exactPhysicalPTSMatch: true, sourceTimeBase: sourceVideo.time_base, resultTimeBase: resultVideo.time_base, frameRate: fps, sourcePlayedAtNormalSpeed: true, frameHolds: false, retiming: false, sourcePTS_SHA256: createHash('sha256').update(JSON.stringify(sourcePTS)).digest('hex') },

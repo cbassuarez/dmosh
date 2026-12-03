@@ -11,6 +11,7 @@ interface Props {
   sourceUrl: string
   effect: MoshEffect
   intensity: number
+  compression?: number
   range: Range
   trim?: { start: number; end: number }
   enabled?: boolean
@@ -49,6 +50,7 @@ export default function EffectPreview({
   sourceUrl,
   effect,
   intensity,
+  compression,
   range,
   trim,
   enabled = true,
@@ -68,7 +70,7 @@ export default function EffectPreview({
   const job = useMemo<PreviewJob | null>(() => {
     if (effect === 'transition' && !clipB) return null
     const options: MoshOptions = {
-      effect, intensity, seed, maxDimension: PREVIEW_MAX_DIMENSION,
+      effect, intensity, compression, seed, maxDimension: PREVIEW_MAX_DIMENSION,
       keepAudio: false, preview: true,
       range: effect === 'transition' ? undefined : range,
       trim: effect === 'transition' ? undefined : trim,
@@ -79,7 +81,7 @@ export default function EffectPreview({
       inputs: effect === 'transition' ? [clipA, clipB!] : [clipA],
       options,
     }
-  }, [clipA, clipB, dropI, dropP, effect, intensity, range, repeat, seed, trim])
+  }, [clipA, clipB, compression, dropI, dropP, effect, intensity, range, repeat, seed, trim])
 
   useEffect(() => () => {
     if (completedRef.current) URL.revokeObjectURL(completedRef.current.url)

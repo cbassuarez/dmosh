@@ -1,6 +1,7 @@
 import { invoke, Channel } from '@tauri-apps/api/core'
 import type { MoshBackend } from './backend'
 import type { MoshOptions } from './datamosh'
+import { normalizeCodecCompression } from './codecCompression'
 
 // Desktop (Tauri) backend: the native Rust engine (dmosh-core) does the heavy
 // work with native ffmpeg — no wasm memory ceiling, multithreaded. Clip bytes go
@@ -16,6 +17,7 @@ function toRustOptions(o: MoshOptions) {
   return {
     effect: o.effect,
     intensity: o.intensity ?? 0.7,
+    compression: o.compression === undefined ? null : normalizeCodecCompression(o.compression),
     maxDimension: o.maxDimension ?? 1280,
     keepAudio: o.keepAudio ?? false,
     seed: o.seed ?? 0x6d6f7368,

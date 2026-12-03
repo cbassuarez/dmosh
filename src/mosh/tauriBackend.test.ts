@@ -21,7 +21,7 @@ describe('native request identity', () => {
     expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.objectContaining({
       inputA: new Uint8Array(await file.arrayBuffer()), inputB: null, preview: false,
       options: expect.objectContaining({
-        effect: 'bloom', keepAudio: true, trim: { start: 4, end: 6 }, maxDimension: 1280,
+        effect: 'bloom', compression: null, keepAudio: true, trim: { start: 4, end: 6 }, maxDimension: 1280,
       }),
     }))
     expect(result.type).toBe('video/mp4')
@@ -44,6 +44,22 @@ describe('native request identity', () => {
     })
     expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.objectContaining({
       preview: false, options: expect.objectContaining({ trim: null }),
+    }))
+  })
+
+  it.each(['sort', 'reverse', 'shuffle'] as const)('passes explicit compression independently of %s amount through IPC', async (effect) => {
+    for (const intensity of [0, 1]) {
+      await tauriBackend.process([new File(['video'], 'phone.mov')], { effect, intensity, compression: 8 })
+      expect(mocks.invoke).toHaveBeenLastCalledWith('mosh', expect.objectContaining({
+        options: expect.objectContaining({ effect, intensity, compression: 8 }),
+      }))
+    }
+  })
+
+  it.each([[3, 4], [6.5, 7], [20, 9], [NaN, 8]])('normalizes explicit compression %s to %s before IPC serialization', async (compression, expected) => {
+    await tauriBackend.process([new File(['video'], 'phone.mov')], { effect: 'shuffle', compression })
+    expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.objectContaining({
+      options: expect.objectContaining({ compression: expected }),
     }))
   })
 })

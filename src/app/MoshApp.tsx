@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Download, RotateCcw, Dices, AlertTriangle, X, Github, Info, Heart } from 'lucide-react'
-import { EFFECTS_WITHOUT_INTENSITY, type MoshEffect, type Range } from '../mosh/datamosh'
+import { type MoshEffect, type Range } from '../mosh/datamosh'
 import EffectPreview from './EffectPreview'
+import EffectControl from './EffectControl'
+import DetentedSlider from './DetentedSlider'
+import { DEFAULT_EFFECT_VALUES, toIntensity } from './effectControls'
 import ClipSection from './ClipSection'
 import TakeComparison from './TakeComparison'
 import { describeMedia, formatTime, inspectMedia, type MediaInfo } from './mediaInfo'
-import { snapshotRecipe, takeFilename, type Take } from './takes'
+import { describeTakeParameters, snapshotRecipe, takeFilename, type Take } from './takes'
 import StartModal from './StartModal'
 import { processMoshQueued } from '../mosh/processQueue'
 import { getLicenseStatus, activateLicense, type LicenseStatus } from '../mosh/license'
@@ -34,14 +37,8 @@ const EFFECTS: EffectDef[] = [
   { id: 'transition', name: 'I-frame removal', blurb: 'Strips I/P frames at the cut between two clips so A melts into B.', clips: 2 },
 ]
 
-const KNOB: Partial<Record<MoshEffect, string>> = {
-  flow: 'melt',
-  bloom: 'smear',
-  bloomBurst: 'burst',
-  stutter: 'rate',
-  shuffle: 'chaos',
-  transition: 'bleed',
-}
+const REPEAT_TICKS = Array.from({ length: 16 }, (_, i) => ({ value: i + 1, label: [1, 4, 8, 12, 16].includes(i + 1) ? String(i + 1) : undefined }))
+const COMPRESSION_TICKS = Array.from({ length: 6 }, (_, i) => ({ value: i + 4, label: String(i + 4) }))
 const RANDOMIZED: ReadonlySet<MoshEffect> = new Set<MoshEffect>(['shuffle'])
 const SOFT_SIZE_WARN = 40 * 1024 * 1024
 const GITHUB_URL = 'https://github.com/cbassuarez/dmosh'
@@ -82,7 +79,9 @@ export default function MoshApp() {
   const accentVars = { '--accent': accent.base, '--accent-soft': accent.soft } as React.CSSProperties
 
   const [effect, setEffect] = useState<MoshEffect>('bloom')
-  const [intensity, setIntensity] = useState(0.7)
+  const [effectValues, setEffectValues] = useState(() => ({ ...DEFAULT_EFFECT_VALUES }))
+  const intensity = toIntensity(effect, effectValues[effect]) ?? 0.7
+  const [compression, setCompression] = useState(8)
   const [range, setRange] = useState<Range>({ start: 0, end: 1 })
   const [seed, setSeed] = useState(0x6d6f7368)
   const [keepAudio, setKeepAudio] = useState(true)
@@ -138,7 +137,6 @@ export default function MoshApp() {
 
   const def = useMemo(() => EFFECTS.find((e) => e.id === effect)!, [effect])
   const needsTwo = def.clips === 2
-  const needsIntensity = !EFFECTS_WITHOUT_INTENSITY.has(effect)
   const needsFrameTargets = effect === 'transition'
   const needsRepeat = effect === 'stutter'
   const isRandomized = RANDOMIZED.has(effect)
@@ -204,7 +202,7 @@ export default function MoshApp() {
       setPhase('warming up')
       try {
         const inputs = needsTwo ? [clipA, clipB!] : [clipA]
-        const recipe = snapshotRecipe({ effect, intensity, seed: runSeed, keepAudio, range: needsTwo ? undefined : range, trim: selectedTrim, dropI, dropP, repeat })
+        const recipe = snapshotRecipe({ effect, intensity, compression, seed: runSeed, keepAudio, range: needsTwo ? undefined : range, trim: selectedTrim, dropI, dropP, repeat })
         const blob = await processMoshQueued(
           inputs,
           recipe,
@@ -235,7 +233,7 @@ export default function MoshApp() {
         activityRef.current.working = false
       }
     },
-    [clipA, clipB, needsTwo, effect, intensity, keepAudio, range, selectedTrim, dropI, dropP, repeat],
+    [clipA, clipB, needsTwo, effect, intensity, compression, keepAudio, range, selectedTrim, dropI, dropP, repeat],
   )
 
   const vary = useCallback(() => {
@@ -428,7 +426,6 @@ export default function MoshApp() {
         </nav>
       </header>
 
-
       {!isDesktop && (
         <p className="shrink-0 border-b border-neutral-200 bg-white px-4 py-2 text-base leading-snug text-neutral-500">
           Datamosh video with P-frame blooms, melting transitions and optical-flow warping. Free in your browser.
@@ -479,15 +476,9 @@ export default function MoshApp() {
 
           <Section title="Parameters">
             <div className="space-y-4">
-              {needsIntensity && (
-                <Field label="Amount" value={`${Math.round(intensity * 100)} ${KNOB[effect] ?? ''}`}>
-                  <Slider value={intensity} min={0} max={1} step={0.01} disabled={controlsDisabled} ariaLabel="Amount" onChange={setIntensity} />
-                </Field>
-              )}
+              <EffectControl effect={effect} value={effectValues[effect]} disabled={controlsDisabled} onChange={(value) => setEffectValues((current) => ({ ...current, [effect]: value }))} />
               {needsRepeat && (
-                <Field label="Repeat" value={`${repeat}×`}>
-                  <Slider value={repeat} min={1} max={16} step={1} disabled={controlsDisabled} ariaLabel="Repeat" onChange={setRepeat} />
-                </Field>
+                <DetentedSlider label="Extra copies per hit" value={repeat} min={1} max={16} step={1} ticks={REPEAT_TICKS} valueText={`${repeat} extra`} ariaValueText={`${repeat} extra copies at each repeat`} description="Additional copies each time the interval hits a motion frame." disabled={controlsDisabled} onChange={setRepeat} />
               )}
               {needsFrameTargets && (
                 <div>
@@ -502,6 +493,14 @@ export default function MoshApp() {
                 <Field label="Effect range" value={range.start <= 0 && range.end >= 1 ? 'whole section' : `${Math.round(range.start * 100)}–${Math.round(range.end * 100)}% of section`}>
                   <RangeSlider start={range.start} end={range.end} disabled={controlsDisabled} onChange={setRange} />
                 </Field>
+              )}
+              {effect !== 'flow' && (
+                <details className="border-t border-neutral-200 pt-3">
+                  <summary className="cursor-pointer text-sm text-neutral-600">Codec compression <span className="ml-2 font-mono text-neutral-800">{compression}</span></summary>
+                  <div className="mt-3">
+                    <DetentedSlider label="Codec compression" value={compression} min={4} max={9} step={1} ticks={COMPRESSION_TICKS} valueText={String(compression)} ariaValueText={`${compression}; 4 keeps more detail, 9 makes coarser blocks`} description="4 keeps more detail; 9 makes coarser blocks. Applies to the whole selected section." disabled={controlsDisabled} onChange={setCompression} />
+                  </div>
+                </details>
               )}
             </div>
           </Section>
@@ -606,6 +605,7 @@ export default function MoshApp() {
                 sourceUrl={urlA}
                 effect={effect}
                 intensity={intensity}
+                compression={compression}
                 range={range}
                 repeat={repeat}
                 dropI={dropI}
@@ -646,7 +646,7 @@ export default function MoshApp() {
                 <span>take {selectedTake.id} · {EFFECTS.find((item) => item.id === selectedTake.recipe.effect)?.name}</span>
                 <span className="ml-4">{selectedTake.info ? describeMedia(selectedTake.info) : 'reading export details…'}</span>
               </summary>
-              <p className="mt-2 break-words">{selectedTake.sourceName} · {selectedTake.recipe.trim ? `${formatTime(selectedTake.recipe.trim.start)}–${formatTime(selectedTake.recipe.trim.end)}` : 'whole source'} · amount {Math.round((selectedTake.recipe.intensity ?? 0) * 100)}% · effect range {Math.round((selectedTake.recipe.range?.start ?? 0) * 100)}–{Math.round((selectedTake.recipe.range?.end ?? 1) * 100)}% · seed {selectedTake.recipe.seed} {selectedTake.recipe.effect === 'stutter' ? `· repeat ${selectedTake.recipe.repeat}×` : ''}</p>
+              <p className="mt-2 break-words">{selectedTake.sourceName} · {selectedTake.recipe.trim ? `${formatTime(selectedTake.recipe.trim.start)}–${formatTime(selectedTake.recipe.trim.end)}` : 'whole source'} · {describeTakeParameters(selectedTake.recipe)} · effect range {Math.round((selectedTake.recipe.range?.start ?? 0) * 100)}–{Math.round((selectedTake.recipe.range?.end ?? 1) * 100)}% · seed {selectedTake.recipe.seed}</p>
               <p className="mt-1">Takes stay in this tab. Download to keep them.</p>
             </details>
           )}
@@ -777,16 +777,6 @@ function Field({ label, value, children }: { label: string; value: string; child
       </div>
       {children}
     </div>
-  )
-}
-
-function Slider({ value, min, max, step, disabled, ariaLabel, onChange }: { value: number; min: number; max: number; step: number; disabled?: boolean; ariaLabel: string; onChange: (v: number) => void }) {
-  return (
-    <input
-      type="range" min={min} max={max} step={step} value={value} disabled={disabled} aria-label={ariaLabel}
-      onChange={(e) => onChange(Number(e.target.value))}
-      className="dmosh-range h-1 w-full cursor-pointer appearance-none rounded-full bg-neutral-200 disabled:opacity-40"
-    />
   )
 }
 
