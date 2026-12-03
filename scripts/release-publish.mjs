@@ -30,8 +30,27 @@ async function request(path, { method = 'GET', body, headers = {}, allowMissing 
     signal: AbortSignal.timeout(timeout),
   })
   if (allowMissing && response.status === 404) return null
-  if (!response.ok) throw new Error(`GitHub ${method} ${url.pathname} failed: HTTP ${response.status}`)
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null)
+    const message = typeof detail?.message === 'string' ? ` (${detail.message.slice(0, 300)})` : ''
+    throw new Error(`GitHub ${method} ${url.pathname} failed: HTTP ${response.status}${message}`)
+  }
   return response
+}
+
+// Release creation must use an existing, verified tag. Supplying an unused
+// target_commitish can require workflow-write permission for an older commit.
+async function assertRemoteTagCommit() {
+  const response = await request(`/repos/${repository}/git/ref/tags/${tag}`)
+  let object = (await response.json()).object
+  const visited = new Set()
+  while (object?.type === 'tag') {
+    if (!/^[a-f\d]{40}$/.test(object.sha) || visited.has(object.sha)) throw new Error('Invalid or cyclic annotated release tag')
+    visited.add(object.sha)
+    const annotation = await request(`/repos/${repository}/git/tags/${object.sha}`)
+    object = (await annotation.json()).object
+  }
+  if (object?.type !== 'commit' || object.sha !== commit) throw new Error('Remote release tag does not match the verified build commit')
 }
 
 async function getRelease() {
@@ -102,6 +121,7 @@ async function validateRemoteAsset(actual, expected) {
 
 async function main() {
   requireContext()
+  await assertRemoteTagCommit()
   const { config } = readReleaseConfig(root, tag)
   const notes = releaseNotes(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), tag)
   const platforms = selection()
@@ -130,7 +150,8 @@ async function main() {
   let release = await getRelease()
   assertDraft(release)
   if (!release) {
-    const response = await request(`/repos/${repository}/releases`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tag_name: tag, target_commitish: commit, name: `dmosh ${tag}`, draft: true, prerelease: false, body: `Prebuilt **dmosh desktop** — macOS (Apple Silicon), Windows (x64), Linux (x64).\n\n${notes}\n\nStarts as a free trial; activate with a license key from https://dmosh.com/buy/ — or build it yourself, it is open source.\n\nUsers on 0.2.1 or earlier must manually install an updater-enabled release once. Future updates are available in-app. Official update packages include the native engine and FFmpeg.\n\nmacOS signing and notarization depend on configured Apple credentials. Ad-hoc builds may require System Settings → Privacy & Security → Open Anyway on first launch.\n\nBuild commit: ${commit}` }) })
+    await assertRemoteTagCommit()
+    const response = await request(`/repos/${repository}/releases`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tag_name: tag, name: `dmosh ${tag}`, draft: true, prerelease: false, body: `Prebuilt **dmosh desktop** — macOS (Apple Silicon), Windows (x64), Linux (x64).\n\n${notes}\n\nStarts as a free trial; activate with a license key from https://dmosh.com/buy/ — or build it yourself, it is open source.\n\nUsers on 0.2.1 or earlier must manually install an updater-enabled release once. Future updates are available in-app. Official update packages include the native engine and FFmpeg.\n\nmacOS signing and notarization depend on configured Apple credentials. Ad-hoc builds may require System Settings → Privacy & Security → Open Anyway on first launch.\n\nBuild commit: ${commit}` }) })
     release = await response.json()
   }
   const existing = await listAssets(release.id)
@@ -153,6 +174,7 @@ async function main() {
     console.log(`Verified ${platforms.join(', ')} assets in draft ${tag}. A complete all-platform run is required to publish.`)
     return
   }
+  await assertRemoteTagCommit()
   await assertLatestVersion()
   await request(`/repos/${repository}/releases/${release.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ draft: false, prerelease: false, make_latest: 'true' }) })
   console.log(`Published complete, signature-verified release ${tag}`)

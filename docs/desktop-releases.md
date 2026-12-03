@@ -225,3 +225,10 @@ end in `.AppImage`. Before staging, the Linux workflow now requires the exact
 versioned dmosh AppImage and its signature to be nonempty regular files, then
 removes all other generated entries from that directory. The staging and
 cryptographic checks continue on the unchanged finished pair.
+
+Release creation now verifies the existing remote tag (including annotated-tag
+resolution) against the validated build commit, and omits `target_commitish`.
+GitHub ignores that creation parameter for existing tags but evaluates it for
+workflow-write authorization; an older workflow revision can otherwise cause
+HTTP 403 with the Actions token. The tag check preserves the source pin without
+requesting broader permissions. API failures now include GitHub's error message.
