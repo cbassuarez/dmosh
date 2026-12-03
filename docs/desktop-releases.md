@@ -204,3 +204,10 @@ No release or stable feed was published. The corrected workflow lets the pinned
 Tauri action supply npm's separator. Version 0.2.3 keeps the original tag intact
 and uses the same verified updater key and runtime changes as the local 0.2.2
 package above. Public release downloads are verified after promotion.
+
+The release preflight uses two JavaScript test workers, matching the validated
+local command and reducing contention during lazy native-bridge imports. The
+same v0.2.3 source passed the normal Pages CI; its release preflight hit the
+one-second readiness assertion in two updater UI tests. The worker cap retains
+all assertions and is applied by dispatching the existing tag from the current
+workflow. It does not modify the tagged application or its update packages.

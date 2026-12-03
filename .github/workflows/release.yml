@@ -47,7 +47,7 @@ jobs:
       - name: Lint and test
         run: |
           npm run lint
-          npm test
+          npm test -- --maxWorkers=2
       - name: Validate release tag, configuration and signing availability
         id: set
         env:
