@@ -202,6 +202,23 @@ jobs:
           # Official prebuilt = trial-then-key build; self-compiled source stays free/unlocked.
           args: --features licensed --config src-tauri/tauri.release.conf.json -- --locked
 
+      - name: Remove AppImage build intermediates
+        if: matrix.platform == 'linux-x86_64'
+        # AppDir is a working tree with normal library/icon symlinks. Only the
+        # finished AppImage and its signature belong in release staging. This
+        # also supports stable tags whose staging helper predates this filter.
+        run: |
+          node --input-type=module <<'JS'
+          import { readdirSync, rmSync } from 'node:fs'
+          import { join } from 'node:path'
+          const directory = 'target/release/bundle/appimage'
+          for (const entry of readdirSync(directory, { withFileTypes: true })) {
+            if (entry.isDirectory() && entry.name.endsWith('.AppDir')) {
+              rmSync(join(directory, entry.name), { recursive: true, force: true })
+            }
+          }
+          JS
+
       - name: Stage bundles with checksums and platform metadata
         env:
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}

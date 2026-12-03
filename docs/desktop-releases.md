@@ -211,3 +211,11 @@ same v0.2.3 source passed the normal Pages CI; its release preflight hit the
 one-second readiness assertion in two updater UI tests. The worker cap retains
 all assertions and is applied by dispatching the existing tag from the current
 workflow. It does not modify the tagged application or its update packages.
+
+Linux packaging also exposed a normal AppImage working-tree symlink to the
+staging helper. Current tooling skips `.AppDir` intermediates and has regression
+coverage for the real `.DirIcon` layout and rejection of installer symlinks.
+The workflow removes those generated intermediates before staging older tags;
+a fixture using the unchanged v0.2.3 helper verified that final installer and
+signature bytes remain untouched. Finished packages still receive all checksum,
+source-commit, updater-signature and uploaded-byte checks.

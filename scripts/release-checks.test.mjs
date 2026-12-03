@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assertNewerRelease, assertRemoteAssetNames, decodePublicKey, decodeSignature, RELEASE_PLATFORMS, releaseNotes, releaseVersion, stageRelease, validateStagedRelease } from './release-checks.mjs'
@@ -75,6 +75,34 @@ describe('release signing formats', () => {
   })
   it('rejects incorrectly sized signatures', () => {
     expect(() => decodeSignature(Buffer.from(minisign.replace(Buffer.alloc(64).toString('base64'), 'AAAA')).toString('base64'))).toThrow('invalid format')
+  })
+})
+
+describe('release bundle staging', () => {
+  it('stages the Linux installer without traversing its AppDir working tree', () => {
+    const { root } = fixture()
+    const bundleDir = join(root, 'linux-x86_64')
+    const appDir = join(bundleDir, 'appimage', 'dmosh.AppDir')
+    mkdirSync(appDir, { recursive: true })
+    writeFileSync(join(appDir, 'dmosh.png'), 'working tree icon')
+    symlinkSync('dmosh.png', join(appDir, '.DirIcon'), 'file')
+    writeFileSync(join(appDir, 'not-a-release.AppImage'), 'intermediate file')
+    const output = join(root, 'linux-stage')
+
+    const metadata = stageRelease({ root, tag, commit, platform: 'linux-x86_64', bundleDir, output })
+
+    expect(metadata.artifacts.map(({ name }) => name).sort()).toEqual(['dmosh.AppImage', 'dmosh.AppImage.sig'])
+    expect(readFileSync(join(output, 'dmosh.AppImage'), 'utf8')).toBe('linux-x86_64 updater bytes')
+  })
+  it('still rejects an installer symlink outside the AppDir working tree', () => {
+    const { root } = fixture()
+    const bundleDir = join(root, 'linux-x86_64')
+    const installer = join(bundleDir, 'dmosh.AppImage')
+    writeFileSync(join(root, 'outside.AppImage'), 'outside installer')
+    rmSync(installer)
+    symlinkSync('../outside.AppImage', installer, 'file')
+
+    expect(() => stageRelease({ root, tag, commit, platform: 'linux-x86_64', bundleDir, output: join(root, 'symlink-stage') })).toThrow('Unexpected symlink in release bundles')
   })
 })
 

@@ -107,7 +107,9 @@ function bundleFiles(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name)
     if (entry.isSymbolicLink()) throw new Error(`Unexpected symlink in release bundles: ${path}`)
-    if (entry.isDirectory()) return entry.name.endsWith('.app') ? [] : bundleFiles(path)
+    // App bundles and AppImage working trees contain normal internal symlinks;
+    // only their packaged archives/installers belong in release assets.
+    if (entry.isDirectory()) return /\.(app|AppDir)$/.test(entry.name) ? [] : bundleFiles(path)
     return /\.(dmg|exe|msi|AppImage|deb|rpm|tar\.gz)(\.sig)?$/.test(entry.name) ? [path] : []
   })
 }
