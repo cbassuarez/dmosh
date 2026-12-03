@@ -1,6 +1,6 @@
 # Comparison viewer and effect selections
 
-Implemented and checked locally on 2026-12-03. No site deployment, installer publication, customer contact or license-state changes were made.
+Implemented and checked locally on 2026-12-03. The implementation checks below preceded deployment. Version 0.3.0 was subsequently published through the verified release workflow; see [desktop release verification](desktop-releases.md#published-030-2026-12-03). No customer contact or license-state changes were made.
 
 ## Behavior
 

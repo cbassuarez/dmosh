@@ -107,8 +107,17 @@
         <li>Review the preview, press <strong>Mosh</strong>, then play or download the result. Takes stay in this tab; download them to keep them.</li>
       </ol>
       <p><a href="/examples/flower-result.mp4?v=shuffle35" download>Download the rendered example</a>.</p>
-      <p><strong>Section</strong> chooses source footage with <strong>In</strong> and <strong>Out</strong> in seconds. Optional <strong>Limit effect to frames</strong> uses an inclusive In and exclusive Out on the selected section's input frames; <strong>Invert frame range</strong> selects outside them. Masks and frame limits start off. With a selection, clean background follows repeated or reordered source frames; audio keeps source timing.</p>
+      <p><strong>Section</strong> chooses source footage with <strong>In</strong> and <strong>Out</strong> in seconds. Optional <a href="#mask-and-frames">masks and frame limits</a> apply within that section.</p>
       <p>For a transition, select I-frame removal and load clips A and B. Keep audio includes sound from the source; transitions use audio from clip A.</p>
+
+      <h2 id="mask-and-frames">Datamosh part of a video</h2>
+      <ol>
+        <li>Load the same <a href="/examples/flower-source.mp4?v=shuffle35" download>flower source clip</a>: six seconds at 24 fps. Select <strong>P-frame duplication</strong>, set <strong>Frame repetition</strong> to <strong>2×</strong> and <strong>Codec compression</strong> to <strong>6</strong>.</li>
+        <li>Open <strong>Mask effect</strong>, choose <strong>Ellipse</strong> and draw around a foreground flower, then <strong>Apply area</strong>. <strong>Invert mask</strong> affects the area outside the ellipse.</li>
+        <li>Optionally enable <strong>Limit effect to frames</strong>. <strong>In 24, Out 48</strong> selects the second input second; <strong>In 24, Out 25</strong> targets one input frame. <strong>Invert frame range</strong> affects frames outside that interval.</li>
+      </ol>
+      <p>Masks and frame limits start off; their inversion controls work independently. Frames count from 0 within the chosen Section, before repeats or reordering. In is included; Out is excluded. Repetition extends the output duration. Clean background follows source frames, so repeats freeze it and reordered frames move it; audio keeps source timing.</p>
+      <p>Choose <strong>Track subject</strong> to follow a moving object; an ellipse stays fixed. Tracking needs WebGPU and downloads an 83 MB model for local processing. Click the subject in the first frame, then <strong>Track selected subject</strong>. Review every tracked frame: uncertain or manually cleared frames stay clean, even with inversion.</p>
 
       <h2 id="effects">Effects</h2>
       <ul>

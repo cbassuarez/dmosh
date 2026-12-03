@@ -1,5 +1,33 @@
 # Desktop releases and automatic updates
 
+## Published 0.3.0 (2026-12-03)
+
+[v0.3.0](https://github.com/cbassuarez/dmosh/releases/tag/v0.3.0) was published
+as the stable latest release by
+[run 47216487474](https://github.com/cbassuarez/dmosh/actions/runs/47216487474).
+The annotated tag and every platform's release metadata resolve to
+`57ff70d2a8dab15e17a5e54647c9e3afabb1a0d8`.
+
+- Preflight, Mac/Windows/Linux builds, native licensed tests, package staging,
+  uploaded checksums and final updater-signature verification passed. Unlocked
+  source checks passed on Mac and Linux.
+- All 20 public assets were uploaded. The 16 platform artifact sizes and SHA-256
+  digests matched their staged metadata; the seven updater target/alias entries
+  reference uploaded 0.3.0 packages with signatures.
+- [Pages run 47216481896](https://github.com/cbassuarez/dmosh/actions/runs/47216481896)
+  deployed that source. The live editor rendered the flower example, exposed the
+  comparison slider and default-off frame restriction, and produced no page
+  errors or video-upload requests in the isolated browser check.
+- Local validation passed 222 JavaScript tests, 26 native core tests, the
+  production build and default/licensed Tauri compile checks. Detailed mask,
+  color, timing and tracking evidence is in
+  [selection verification](selection-verification.md).
+
+Installed cross-platform upgrades and subject tracking inside every desktop
+webview were not exercised for this release. This publication did not change
+the updater trust key, application identity or license state. Subsequent web
+copy changes can advance `main` without changing these immutable installers.
+
 Official desktop builds use Tauri's signed updater and a public GitHub Releases
 feed. This adds no account or license-server requirement. Activation and trial
 use remain in the existing app-data `license.json`, outside the app bundle.
