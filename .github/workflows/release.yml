@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing version tag to build (e.g. v0.2.2)'
+        description: 'Existing version tag to build (e.g. v0.2.3)'
         required: true
       only:
         description: 'Platforms to build (single-platform runs remain drafts)'
@@ -197,7 +197,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           DMOSH_RELEASE: '1'
         with:
-          tauriScript: npm run tauri:checked --
+          tauriScript: npm run tauri:checked
           includeUpdaterJson: false
           # Official prebuilt = trial-then-key build; self-compiled source stays free/unlocked.
           args: --features licensed --config src-tauri/tauri.release.conf.json -- --locked

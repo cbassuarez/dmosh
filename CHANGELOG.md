@@ -1,7 +1,9 @@
 # Changelog
 
-## v0.2.2 - 2026-12-03
+## v0.2.3 - 2026-12-03
 
+- Fix argument forwarding in the cross-platform release workflow. The v0.2.2
+  build attempt did not publish any installers or change the update feed.
 - Choose a video section before rendering, keep a preferred take while trying
   another, compare both results and export the selected take for further editing.
 - Label effect controls with actual units and useful slider marks, keep audio on

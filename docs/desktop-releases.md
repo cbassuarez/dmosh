@@ -5,7 +5,7 @@ feed. This adds no account or license-server requirement. Activation and trial
 use remain in the existing app-data `license.json`, outside the app bundle.
 Keep the identifier `art.dmosh.desktop` and the existing license public key.
 
-The first updater-enabled release is **0.2.2**. Users on 0.2.1 or earlier must
+The first published updater-enabled release is **0.2.3**. Users on 0.2.1 or earlier must
 install it manually once. Future versions can then be downloaded in the app.
 Self-built unlocked copies do not join the official trial/license update channel.
 
@@ -195,3 +195,12 @@ snapshot, not the later unrelated app changes.
   The release job builds every platform from the tag and verifies all packages
   before publishing. These local checks do not establish Windows/Linux
   installed upgrades, activation retention or full compositor acceptance.
+
+## Release invocation correction (2026-12-03)
+
+The v0.2.2 tag passed preflight and native tests but failed packaging because
+an explicit npm separator in `tauriScript` duplicated the action's own separator.
+No release or stable feed was published. The corrected workflow lets the pinned
+Tauri action supply npm's separator. Version 0.2.3 keeps the original tag intact
+and uses the same verified updater key and runtime changes as the local 0.2.2
+package above. Public release downloads are verified after promotion.

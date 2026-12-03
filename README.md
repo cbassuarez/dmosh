@@ -22,9 +22,9 @@ server-side "heavy mode" would plug in.
 
 ## Release
 
-Current release: [v0.2.2](https://github.com/cbassuarez/dmosh/releases/tag/v0.2.2).
+Current release: [v0.2.3](https://github.com/cbassuarez/dmosh/releases/tag/v0.2.3).
 
-Official desktop builds support signed in-app updates from v0.2.2. See
+Official desktop builds support signed in-app updates from v0.2.3. See
 [desktop release and signing instructions](docs/desktop-releases.md) for setup,
 validation, and the one-time manual upgrade from older versions.
 
