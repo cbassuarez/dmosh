@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -52,6 +52,21 @@ function verifyMacosBundle() {
 
   run('codesign', ['--verify', '--deep', '--strict', '--verbose=4', app])
 
+  // Custom macOS.files are copied without being signed by Tauri. Require the
+  // separately signed, universal static Dock plug-in and its exact raw artwork.
+  const plist = join(app, 'Contents/Info.plist')
+  const plistString = (key) => run('/usr/bin/plutil', ['-extract', key, 'raw', plist], { capture: true }).stdout.trim()
+  const pluginName = plistString('NSDockTilePlugIn')
+  if (pluginName !== 'DmoshDockTile.docktileplugin') throw new Error('macOS Dock tile plug-in is not registered')
+  const plugin = join(app, 'Contents/PlugIns', pluginName)
+  run('codesign', ['--verify', '--strict', '--verbose=2', plugin])
+  run('/usr/bin/lipo', [join(plugin, 'Contents/MacOS/DmoshDockTile'), '-verify_arch', 'arm64', 'x86_64'])
+  const iconName = plistString('CFBundleIconFile')
+  if (iconName.includes('/') || !iconName.endsWith('.icns')) throw new Error('Unexpected packaged icon resource name')
+  if (!readFileSync(join(app, 'Contents/Resources', iconName)).equals(readFileSync(join(plugin, 'Contents/Resources/flower.icns')))) {
+    throw new Error('Dock tile plug-in artwork differs from the packaged icon')
+  }
+
   const details = run('codesign', ['-dv', '--verbose=4', app], { capture: true })
   const signatureDetails = `${details.stdout || ''}${details.stderr || ''}`
   process.stderr.write(signatureDetails)
@@ -85,7 +100,10 @@ function verifyMacosBundle() {
 }
 
 try {
-  run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['tauri', ...args])
+  // Invoke the installed CLI through Node on every OS. Spawning npx.cmd
+  // directly is unsupported on Windows without a shell; a shell would also
+  // reinterpret build arguments. This never downloads a replacement CLI.
+  run(process.execPath, [resolve(root, 'node_modules/@tauri-apps/cli/tauri.js'), ...args])
   if (process.platform === 'darwin' && args[0] === 'build') {
     verifyMacosBundle()
   }

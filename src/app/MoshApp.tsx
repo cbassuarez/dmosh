@@ -13,6 +13,8 @@ import StartModal from './StartModal'
 import { processMoshQueued } from '../mosh/processQueue'
 import { getLicenseStatus, activateLicense, type LicenseStatus } from '../mosh/license'
 import { useLatestRelease } from './useLatestRelease'
+import { useDesktopUpdates } from './useDesktopUpdates'
+import UpdateNotice from './UpdateNotice'
 
 type Status = 'idle' | 'working' | 'done' | 'error'
 type View = 'preview' | 'a' | 'b' | 'output' | 'kept' | 'compare'
@@ -110,7 +112,16 @@ export default function MoshApp() {
   const resultUrl = selectedTake?.url ?? null
   const resultSaved = selectedTake?.saved ?? false
   const [saving, setSaving] = useState(false)
-  const activityRef = useRef({ working: false, saving: false })
+  const activityRef = useRef({ working: false, saving: false, unsaved: false })
+  activityRef.current.unsaved = [currentTake, keptTake].some((take) => take && !take.saved)
+  const updateBlockReason = () => {
+    if (activityRef.current.working) return 'Wait for the current mosh to finish.'
+    if (activityRef.current.saving) return 'Wait for your result to finish saving.'
+    if (activityRef.current.unsaved) return 'Save your result or reset it before restarting.'
+    return null
+  }
+  const updates = useDesktopUpdates(isDesktop, updateBlockReason)
+  const updateInstallingNow = updates.isInstalling
   const [license, setLicense] = useState<LicenseStatus>({ mode: 'unlocked', remaining: 0 })
   const [licenseKey, setLicenseKey] = useState('')
   const [activateError, setActivateError] = useState<string | null>(null)
@@ -142,7 +153,7 @@ export default function MoshApp() {
   const isRandomized = RANDOMIZED.has(effect)
   const ready = clipA != null && (!needsTwo || clipB != null)
   const working = status === 'working'
-  const controlsDisabled = working || saving
+  const controlsDisabled = working || saving || updates.installing
 
   const urlA = useMemo(() => (clipA ? URL.createObjectURL(clipA) : null), [clipA])
   const urlB = useMemo(() => (clipB ? URL.createObjectURL(clipB) : null), [clipB])
@@ -194,7 +205,7 @@ export default function MoshApp() {
 
   const run = useCallback(
     async (runSeed: number) => {
-      if (!clipA || (needsTwo && !clipB) || activityRef.current.working || activityRef.current.saving) return
+      if (!clipA || (needsTwo && !clipB) || activityRef.current.working || activityRef.current.saving || updateInstallingNow()) return
       activityRef.current.working = true
       setStatus('working')
       setError(null)
@@ -222,6 +233,7 @@ export default function MoshApp() {
           setCurrentTake((value) => value?.id === id ? { ...value, info } : value)
           setKeptTake((value) => value?.id === id ? { ...value, info } : value)
         })
+        activityRef.current.unsaved = true
         setStatus('done')
         void getLicenseStatus().then(setLicense) // trial count may have ticked
         setView('output')
@@ -233,7 +245,7 @@ export default function MoshApp() {
         activityRef.current.working = false
       }
     },
-    [clipA, clipB, needsTwo, effect, intensity, compression, keepAudio, range, selectedTrim, dropI, dropP, repeat],
+    [clipA, clipB, needsTwo, effect, intensity, compression, keepAudio, range, selectedTrim, dropI, dropP, repeat, updateInstallingNow],
   )
 
   const vary = useCallback(() => {
@@ -244,7 +256,7 @@ export default function MoshApp() {
 
   // Desktop: write the result to a path the user chooses (native Save dialog).
   const saveResult = useCallback(async () => {
-    if (!selectedTake || activityRef.current.saving || activityRef.current.working) return
+    if (!selectedTake || activityRef.current.saving || activityRef.current.working || updateInstallingNow()) return
     const take = selectedTake
     activityRef.current.saving = true
     setSaving(true)
@@ -267,25 +279,26 @@ export default function MoshApp() {
       activityRef.current.saving = false
       setSaving(false)
     }
-  }, [selectedTake])
+  }, [selectedTake, updateInstallingNow])
 
   const clearResult = useCallback(() => {
-    if (activityRef.current.saving || activityRef.current.working) return
+    if (activityRef.current.saving || activityRef.current.working || updateInstallingNow()) return
     const remainingCurrent = currentTake?.id === selectedTake?.id ? null : currentTake
     const remainingKept = keptTake?.id === selectedTake?.id ? null : keptTake
     setCurrentTake(remainingCurrent)
     setKeptTake(remainingKept)
+    activityRef.current.unsaved = [remainingCurrent, remainingKept].some((take) => take && !take.saved)
     setStatus('idle')
     setProgress(0)
     setPhase('')
     setError(null)
     setView(remainingCurrent ? 'output' : remainingKept ? 'kept' : 'preview')
-  }, [currentTake, keptTake, selectedTake])
+  }, [currentTake, keptTake, selectedTake, updateInstallingNow])
 
   const openFilePicker = useCallback(() => {
-    if (activityRef.current.working || activityRef.current.saving) return
+    if (activityRef.current.working || activityRef.current.saving || updateInstallingNow()) return
     sourcePickerRef.current?.click()
-  }, [])
+  }, [updateInstallingNow])
 
   const downloadResult = useCallback(() => {
     if (!selectedTake) return
@@ -298,7 +311,7 @@ export default function MoshApp() {
   }, [selectedTake])
 
   // Latest action closures, read by the global shortcuts and native menu events.
-  const actionsRef = useRef({ mosh: () => {}, save: () => {}, open: () => {} })
+  const actionsRef = useRef({ mosh: () => {}, save: () => {}, open: () => {}, check: () => {} })
   actionsRef.current = {
     mosh: () => {
       if (ready && !working) void run(seed)
@@ -307,6 +320,7 @@ export default function MoshApp() {
       if (resultUrl && !working) void (isDesktop ? saveResult() : downloadResult())
     },
     open: openFilePicker,
+    check: updates.check,
   }
 
   // Keyboard shortcuts in the browser (desktop uses the native menu accelerators).
@@ -338,19 +352,22 @@ export default function MoshApp() {
   useEffect(() => {
     if (!isDesktop) return
     let unlisten: (() => void) | undefined
+    let cancelled = false
     void import('@tauri-apps/api/event').then(({ listen }) =>
       listen<string>('menu', (e) => {
         const a = actionsRef.current
         if (e.payload === 'mosh') a.mosh()
         else if (e.payload === 'save') a.save()
         else if (e.payload === 'open') a.open()
+        else if (e.payload === 'check-updates') a.check()
         else if (e.payload === 'github') void openExternal(GITHUB_URL)
         else if (e.payload === 'sponsor') void openExternal(SPONSOR_URL)
       }).then((u) => {
-        unlisten = u
+        if (cancelled) u()
+        else unlisten = u
       }),
-    )
-    return () => unlisten?.()
+    ).catch(() => { /* Native menu registration failure must not block the app. */ })
+    return () => { cancelled = true; unlisten?.() }
   }, [isDesktop])
 
   // Desktop: route every external link through the system browser (the webview
@@ -403,13 +420,14 @@ export default function MoshApp() {
               <Info size={14} /> about
             </button>
           )}
+          {isDesktop && updates.state.enabled && <button type="button" onClick={updates.check} disabled={updates.installing} className="site-link disabled:opacity-40">{updates.state.phase === 'ready' ? 'update ready' : 'check for updates'}</button>}
           <a
             href={RELEASE_URL}
             target="_blank"
             rel="noreferrer"
             className="site-link"
           >
-            release {releaseVersion}
+            {isDesktop ? 'installed' : 'release'} {releaseVersion}
           </a>
           <a
             href={GITHUB_URL}
@@ -426,6 +444,8 @@ export default function MoshApp() {
         </nav>
       </header>
 
+      {isDesktop && <UpdateNotice state={updates.state} blockReason={updateBlockReason()} onCheck={updates.check} onInstall={updates.install} onDismiss={updates.dismiss} />}
+
       {!isDesktop && (
         <p className="shrink-0 border-b border-neutral-200 bg-white px-4 py-2 text-base leading-snug text-neutral-500">
           dmosh is a free online datamosher for creating datamoshing effects from video and exporting MP4 files.{' '}
@@ -433,13 +453,15 @@ export default function MoshApp() {
         </p>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[340px_1fr]">
+      <div className={isDesktop
+        ? 'grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)] md:grid-cols-[340px_minmax(0,1fr)]'
+        : 'flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[340px_1fr]'}>
         {/* controls */}
-        <aside className="min-h-0 max-h-[40dvh] overflow-y-auto border-b border-neutral-200 bg-white md:max-h-none md:border-b-0 md:border-r">
+        <aside className={`min-h-0 overflow-y-auto border-neutral-200 bg-white ${isDesktop ? 'border-r' : 'max-h-[40dvh] border-b md:max-h-none md:border-b-0 md:border-r'}`}>
           <Section title="Source">
             <div className="space-y-2">
-              <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={(file) => { if (!activityRef.current.working && !activityRef.current.saving) setClipA(file) }} onClear={() => setClipA(null)} disabled={controlsDisabled} />
-              {needsTwo && <DropRow file={clipB} label="B" onFile={(file) => { if (!activityRef.current.working && !activityRef.current.saving) setClipB(file) }} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
+              <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.working && !activityRef.current.saving) setClipA(file) }} onClear={() => setClipA(null)} disabled={controlsDisabled} />
+              {needsTwo && <DropRow file={clipB} label="B" onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.working && !activityRef.current.saving) setClipB(file) }} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
             </div>
             {sizeWarning && (
               <p className="mt-2 flex items-center gap-1.5 text-[11px] text-amber-600">

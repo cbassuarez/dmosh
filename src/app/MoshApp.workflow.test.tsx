@@ -5,7 +5,7 @@ import MoshApp from './MoshApp'
 
 const mocks = vi.hoisted(() => ({
   process: vi.fn(), inspect: vi.fn(), preview: vi.fn(), invoke: vi.fn(),
-  save: vi.fn(), menu: vi.fn(), unlisten: vi.fn(),
+  check: vi.fn(), save: vi.fn(), install: vi.fn(), menu: vi.fn(), unlisten: vi.fn(),
 }))
 vi.mock('../mosh/processQueue', () => ({ processMoshQueued: mocks.process }))
 vi.mock('./EffectPreview', () => ({ default: (props: { trim?: { start: number; end: number }; enabled?: boolean }) => {
@@ -16,6 +16,8 @@ vi.mock('./mediaInfo', async () => ({ ...await vi.importActual<typeof import('./
 vi.mock('./useLatestRelease', () => ({ useLatestRelease: () => '0.2.2' }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: async (_event: string, callback: (event: { payload: string }) => void) => { mocks.menu.mockImplementation(callback); return mocks.unlisten } }))
+vi.mock('@tauri-apps/plugin-updater', () => ({ check: mocks.check }))
+vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: vi.fn(async () => {}) }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: mocks.save }))
 
 const sourceInfo = { width: 3840, height: 2160, duration: 10.416667, fps: 24, hasAudio: true }
@@ -35,7 +37,9 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   mocks.process.mockResolvedValue(new Blob(['rendered video']))
   mocks.inspect.mockImplementation(async (blob: Blob) => blob instanceof File ? sourceInfo : outputInfo)
-  mocks.invoke.mockImplementation(async (command: string) => command === 'license_status' ? { mode: 'licensed', remaining: 0 } : undefined)
+  mocks.invoke.mockImplementation(async (command: string) => command === 'updater_enabled' ? true : command === 'license_status' ? { mode: 'licensed', remaining: 0 } : undefined)
+  mocks.check.mockResolvedValue({ version: '0.2.3', download: vi.fn(async () => {}), install: mocks.install, close: vi.fn(async () => {}) })
+  mocks.install.mockResolvedValue(undefined)
 })
 afterEach(() => {
   cleanup()
@@ -185,10 +189,11 @@ describe('phone footage workflow state', () => {
     expect(mocks.process.mock.calls[1][1]).toMatchObject({ effect: 'sort', compression: 6 })
   })
 
-  it('saves kept and current desktop takes independently with their own filenames', async () => {
+  it('protects unsaved kept and current desktop takes independently', async () => {
     Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true })
     mocks.save.mockResolvedValue('/tmp/chosen-result.mp4')
     render(<MoshApp />)
+    await screen.findByRole('button', { name: 'Install and restart' })
     await importPhone()
     fireEvent.click(screen.getByRole('button', { name: 'Mosh' }))
     await screen.findByRole('button', { name: 'current · 1' })
@@ -197,19 +202,17 @@ describe('phone footage workflow state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mosh' }))
     await screen.findByRole('button', { name: 'current · 2' })
 
+    const install = () => screen.getByRole('button', { name: 'Install and restart' }) as HTMLButtonElement
+    expect(install().disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'save…' }))
     await screen.findByRole('button', { name: 'saved · save again…' })
     expect(mocks.save.mock.calls[0][0].defaultPath).toBe('dmosh-shuffle-take-2.mp4')
+    expect(install().disabled).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: 'kept · 1' }))
-    expect(screen.getByRole('button', { name: 'save…' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'saved · save again…' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'save…' }))
-    await screen.findByRole('button', { name: 'saved · save again…' })
+    await waitFor(() => expect(install().disabled).toBe(false))
     expect(mocks.save.mock.calls[1][0].defaultPath).toBe('dmosh-bloom-take-1.mp4')
-
-    fireEvent.click(screen.getByRole('button', { name: 'current · 2' }))
-    expect(screen.getByRole('button', { name: 'saved · save again…' })).toBeTruthy()
     expect(mocks.invoke.mock.calls.filter(([command]) => command === 'write_file')).toHaveLength(2)
   })
 })

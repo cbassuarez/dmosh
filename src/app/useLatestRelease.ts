@@ -15,6 +15,15 @@ export function useLatestRelease(): string {
   useEffect(() => {
     let cancelled = false
 
+    // An installed app must report its own version, even when GitHub has a
+    // newer release (or the web release cache was copied into this webview).
+    if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+      void import('@tauri-apps/api/app').then(({ getVersion }) => getVersion()).then((installed) => {
+        if (!cancelled) setVersion(`v${installed}`)
+      }).catch(() => { /* Keep the bundled version if the native bridge is unavailable. */ })
+      return () => { cancelled = true }
+    }
+
     try {
       const cached = localStorage.getItem(CACHE_KEY)
       if (cached) {

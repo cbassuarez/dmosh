@@ -1,41 +1,63 @@
 name: Release
 
-# Builds the desktop app and attaches the bundles to the GitHub release.
-# A version tag (v*) builds all three OSes. workflow_dispatch can target one
-# platform (e.g. only=macos) to fill in a missing build without rebuilding the
-# others' assets.
+# Builds are isolated from the public update feed. Only the final job can
+# upload and publish a complete release; platform repair runs stay drafts.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build (e.g. v0.2.1)'
+        description: 'Existing version tag to build (e.g. v0.2.2)'
         required: true
       only:
-        description: 'Platforms to build'
+        description: 'Platforms to build (single-platform runs remain drafts)'
         type: choice
         options: [all, macos, windows, linux]
         default: all
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
 
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       matrix: ${{ steps.set.outputs.matrix }}
+      tag: ${{ steps.set.outputs.tag }}
+      commit: ${{ steps.set.outputs.commit }}
+      only: ${{ steps.set.outputs.only }}
     steps:
-      - id: set
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint and test
         run: |
-          case "${{ github.event.inputs.only }}" in
-            macos)   M='{"include":[{"os":"macos-14"}]}' ;;
-            windows) M='{"include":[{"os":"windows-latest"}]}' ;;
-            linux)   M='{"include":[{"os":"ubuntu-22.04"}]}' ;;
-            *)       M='{"include":[{"os":"macos-14"},{"os":"ubuntu-22.04"},{"os":"windows-latest"}]}' ;;
-          esac
-          echo "matrix=$M" >> "$GITHUB_OUTPUT"
+          npm run lint
+          npm test
+      - name: Validate release tag, configuration and signing availability
+        id: set
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_ONLY: ${{ inputs.only || 'all' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          export RELEASE_COMMIT="$(git rev-parse HEAD)"
+          node scripts/release-publish.mjs plan
 
   build:
     needs: plan
@@ -43,12 +65,17 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+          cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -64,11 +91,23 @@ jobs:
 
       - run: npm ci
 
+      - name: Verify runner architecture
+        run: node scripts/release-checks.mjs host ${{ matrix.platform }}
+
       - name: Fetch ffmpeg sidecar
+        env:
+          DMOSH_RELEASE: '1'
         run: node scripts/fetch-ffmpeg-sidecar.mjs
 
+      - name: Test native engine and licensed desktop behavior
+        run: cargo test --workspace --features dmosh/licensed --locked
+
+      - name: Check unlocked source-build configuration
+        if: matrix.os == 'macos-15' || matrix.os == 'ubuntu-22.04'
+        run: cargo check -p dmosh --locked
+
       - name: Configure macOS signing
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-15'
         shell: bash
         env:
           APPLE_CERTIFICATE_SECRET: ${{ secrets.APPLE_CERTIFICATE }}
@@ -147,21 +186,62 @@ jobs:
             echo "::warning::APPLE_CERTIFICATE is not configured; macOS release will be ad-hoc signed and require Open Anyway."
           fi
 
-      - name: Build and publish
-        uses: tauri-apps/tauri-action@v0
+      - name: Remove cached bundles before packaging
+        run: node --input-type=module -e "import { rmSync } from 'node:fs'; rmSync('target/release/bundle', { recursive:true, force:true });"
+
+      - name: Build signed installers and updater packages
+        # v0 pinned so upstream action changes cannot alter signed releases.
+        uses: tauri-apps/tauri-action@fce9c6108b31ea247710505d3aaaa893ee6768d4
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          DMOSH_RELEASE: '1'
         with:
           tauriScript: npm run tauri:checked --
-          tagName: ${{ github.event.inputs.tag || github.ref_name }}
-          releaseName: dmosh ${{ github.event.inputs.tag || github.ref_name }}
-          releaseBody: |
-            Prebuilt **dmosh desktop** builds — macOS, Windows, Linux.
-
-            Starts as a free trial; activate with a license key from https://dmosh.com/buy — or build it yourself, it's open source.
-
-            > macOS builds are notarized when the repository's Apple Developer signing secrets are configured. Without those secrets they are ad-hoc signed only, so Gatekeeper may require System Settings → Privacy & Security → Open Anyway on first launch.
-          releaseDraft: false
-          prerelease: false
+          includeUpdaterJson: false
           # Official prebuilt = trial-then-key build; self-compiled source stays free/unlocked.
-          args: --features licensed
+          args: --features licensed --config src-tauri/tauri.release.conf.json -- --locked
+
+      - name: Stage bundles with checksums and platform metadata
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
+          RELEASE_PLATFORM: ${{ matrix.platform }}
+        shell: bash
+        run: node scripts/release-checks.mjs stage "$RELEASE_TAG" "$RELEASE_COMMIT" "$RELEASE_PLATFORM"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install signature verifier
+        run: sudo apt-get update && sudo apt-get install -y minisign
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: release-assets/
+          merge-multiple: true
+      - name: Verify signatures and uploads, then publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
+          RELEASE_ONLY: ${{ needs.plan.outputs.only }}
+        run: node scripts/release-publish.mjs publish

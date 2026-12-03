@@ -1,49 +1,95 @@
-// Generates platform-correct icon sources + the DMG background from the brand
-// art (assets/brand/source.png). Outputs:
-//   /tmp/dmosh-icon-mac.png     1024² rounded squircle tile (macOS .icns)
-//   /tmp/dmosh-icon-square.png  1024² square tile (Windows .ico + Linux PNGs + web)
-//   src-tauri/dmg-background.png 660×400 install-window background
-// Run: node scripts/make-brand-assets.mjs   (then assemble with `tauri icon`)
+// Generates the desktop icon family and Dock still from the transparent flower.
+// The master already includes its safe margin: never trim, flatten or add a tile.
+// Run: npm run brand (no additional icon assembly step needed).
 import sharp from 'sharp'
-import { dirname, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { access, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SRC = resolve(root, 'assets/brand/source.png')
+const SRC = resolve(root, 'assets/brand/flower-transparent.png')
+const iconsDir = resolve(root, 'src-tauri/icons')
+const runFile = promisify(execFile)
 
-// Sample the art's background colour (its corners) so tiles are seamless.
-async function bgColor() {
-  const { data } = await sharp(SRC).extract({ left: 2, top: 2, width: 1, height: 1 }).raw().toBuffer({ resolveWithObject: true })
-  return { r: data[0], g: data[1], b: data[2] }
+async function writeIfChanged(path, data) {
+  const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data)
+  const previous = await readFile(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    return null
+  })
+  if (!previous?.equals(buffer)) await writeFile(path, buffer)
 }
 
-// Trimmed art (flower without its surrounding margin), so we control padding.
-async function art() {
-  return sharp(SRC).trim({ threshold: 12 }).toBuffer()
+function canonicalIcns(data) {
+  if (data.toString('ascii', 0, 4) !== 'icns' || data.readUInt32BE(4) !== data.length) {
+    throw new Error('Invalid generated ICNS header.')
+  }
+  // The encoder stores the representations in a hash map. Normalize their
+  // ordering so identical artwork always produces the same cache-busting name.
+  const chunks = []
+  for (let offset = 8; offset < data.length;) {
+    if (offset + 8 > data.length) throw new Error('Truncated generated ICNS chunk.')
+    const length = data.readUInt32BE(offset + 4)
+    if (length < 8 || offset + length > data.length) throw new Error('Invalid generated ICNS chunk.')
+    chunks.push(data.subarray(offset, offset + length))
+    offset += length
+  }
+  chunks.sort(Buffer.compare)
+  return Buffer.concat([data.subarray(0, 8), ...chunks])
 }
 
-async function macIcon(bg) {
-  const a = await sharp(await art()).resize(600, 600, { fit: 'inside' }).toBuffer()
-  // macOS grid: 824² tile centred in 1024 (≈100px margin), corner radius ≈185.
-  const tile = Buffer.from(
-    `<svg width="1024" height="1024"><rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="rgb(${bg.r},${bg.g},${bg.b})"/></svg>`,
-  )
-  const mask = Buffer.from(
-    `<svg width="1024" height="1024"><rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="#fff"/></svg>`,
-  )
-  const composed = await sharp({ create: { width: 1024, height: 1024, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
-    .composite([{ input: tile }, { input: a, gravity: 'center' }])
-    .png()
-    .toBuffer()
-  await sharp(composed).composite([{ input: mask, blend: 'dest-in' }]).png().toFile('/tmp/dmosh-icon-mac.png')
-}
+async function desktopIcons() {
+  const metadata = await sharp(SRC).metadata()
+  const stats = await sharp(SRC).stats()
+  if (metadata.width !== metadata.height || metadata.width < 1024 || !metadata.hasAlpha || stats.isOpaque) {
+    throw new Error('The desktop icon master must be a square, transparent PNG at least 1024px wide.')
+  }
 
-async function squareIcon(bg) {
-  const a = await sharp(await art()).resize(860, 860, { fit: 'inside' }).toBuffer()
-  await sharp({ create: { width: 1024, height: 1024, channels: 4, background: { ...bg, alpha: 1 } } })
-    .composite([{ input: a, gravity: 'center' }])
-    .png()
-    .toFile('/tmp/dmosh-icon-square.png')
+  // Stage the Tauri output: its mobile variants are outside this desktop task.
+  const temporary = await mkdtemp(join(tmpdir(), 'dmosh-brand-'))
+  try {
+    const { stdout, stderr } = await runFile(process.execPath, [
+      resolve(root, 'node_modules/@tauri-apps/cli/tauri.js'),
+      'icon', SRC, '--output', temporary,
+    ], { cwd: root })
+    if (stdout) process.stdout.write(stdout)
+    if (stderr) process.stderr.write(stderr)
+
+    for (const entry of await readdir(temporary, { withFileTypes: true })) {
+      if (entry.isFile() && /\.(png|ico)$/.test(entry.name)) {
+        await writeIfChanged(join(iconsDir, entry.name), await readFile(join(temporary, entry.name)))
+      }
+    }
+
+    // Tauri preserves a configured ICNS basename and sets CFBundleIconFile to
+    // that name before signing. A content hash avoids reusing an old cached icon.
+    const icns = canonicalIcns(await readFile(join(temporary, 'icon.icns')))
+    await writeIfChanged(join(iconsDir, 'icon.icns'), icns)
+    const hash = createHash('sha256').update(icns).digest('hex').slice(0, 12)
+    const name = `icon-${hash}.icns`
+    await writeIfChanged(join(iconsDir, name), icns)
+    const configPath = resolve(root, 'src-tauri/tauri.conf.json')
+    const config = JSON.parse(await readFile(configPath, 'utf8'))
+    if (!config.bundle.icon.some(path => path.endsWith('.icns'))) {
+      throw new Error('Missing macOS ICNS entry in bundle.icon.')
+    }
+    config.bundle.icon = config.bundle.icon.map(path => path.endsWith('.icns') ? `icons/${name}` : path)
+    await writeIfChanged(configPath, `${JSON.stringify(config, null, 2)}\n`)
+    for (const entry of await readdir(iconsDir)) {
+      if (/^icon-[a-f0-9]{12}\.icns$/.test(entry) && entry !== name) {
+        await rm(join(iconsDir, entry))
+      }
+    }
+  } finally {
+    await rm(temporary, { recursive: true, force: true })
+  }
+
+  // Exact shared rest frame for the native animation, using Sharp's Lanczos3.
+  await writeIfChanged(resolve(root, 'assets/brand/dock-still.png'), await sharp(SRC).resize(256, 256).png().toBuffer())
 }
 
 async function dmgBackground() {
@@ -66,8 +112,12 @@ async function dmgBackground() {
   await sharp(Buffer.from(svg)).png().toFile(resolve(root, 'src-tauri/dmg-background.png'))
 }
 
-const bg = await bgColor()
-await macIcon(bg)
-await squareIcon(bg)
-await dmgBackground()
-console.log('brand assets written: /tmp/dmosh-icon-mac.png, /tmp/dmosh-icon-square.png, src-tauri/dmg-background.png')
+await desktopIcons()
+// Preserve the existing installer artwork byte for byte; render only if absent.
+try {
+  await access(resolve(root, 'src-tauri/dmg-background.png'))
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error
+  await dmgBackground()
+}
+console.log('desktop brand assets written: src-tauri/icons, assets/brand/dock-still.png')

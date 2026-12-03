@@ -1,0 +1,272 @@
+{
+  "source": "public/examples/flower-source.mp4",
+  "sourceSHA256": "6ec0d143f9e9dda46d0700271e4788369cabff4779407e6f90b1345a42714c6f",
+  "sourceStartSeconds": 1.5,
+  "sourceEndExclusiveSeconds": 2.25,
+  "sourceLastFrameSeconds": 2.2083333333333335,
+  "sourceFrameIndex": 36,
+  "sourceCrop": {
+    "x": 150,
+    "y": 110,
+    "width": 350,
+    "height": 430
+  },
+  "actualFrameCount": 18,
+  "heldTailFrames": 30,
+  "outputFrameCount": 48,
+  "fps": 24,
+  "outputSize": 512,
+  "baseBoundingBox": [
+    176,
+    158,
+    464,
+    540
+  ],
+  "scale": 0.7853403141361257,
+  "placement": [
+    2.191099476439774,
+    -18.083769633507856
+  ],
+  "contentHeight": 300,
+  "initialMask": "assets/brand/flower-mask.png",
+  "initialMaskSHA256": "b996455f5b196c04ad4021d061c1a8a1d5497da383dfb7a00db640e9e6354784",
+  "method": "Authored first-frame matte; direct reference dense flow; warm-petal edge trim; separately tracked connected stem; translation-only stabilization; fixed-scale linear-light associated-alpha resize; held tail",
+  "reasonForHeldTail": "Later source poses expose meadow through this matte; retain the short reviewed foreground passage instead.",
+  "tools": {
+    "opencv": "5.1.0",
+    "numpy": "2.5.5",
+    "pillow": "13.0.0"
+  },
+  "frames": [
+    {
+      "frame": 0,
+      "sourceTime": 1.5,
+      "translation": [
+        0.0,
+        0.0
+      ],
+      "alphaArea": 24095,
+      "trackedPoints": 120
+    },
+    {
+      "frame": 1,
+      "sourceTime": 1.5416666666666667,
+      "translation": [
+        -11.928634643554688,
+        -10.999359130859375
+      ],
+      "alphaArea": 22541,
+      "trackedPoints": 120
+    },
+    {
+      "frame": 2,
+      "sourceTime": 1.5833333333333333,
+      "translation": [
+        -17.15411376953125,
+        -19.097991943359375
+      ],
+      "alphaArea": 23556,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 3,
+      "sourceTime": 1.625,
+      "translation": [
+        -18.103713989257812,
+        -25.384674072265625
+      ],
+      "alphaArea": 23715,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 4,
+      "sourceTime": 1.6666666666666667,
+      "translation": [
+        -16.079452514648438,
+        -31.531723022460938
+      ],
+      "alphaArea": 24375,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 5,
+      "sourceTime": 1.7083333333333333,
+      "translation": [
+        -10.800445556640625,
+        -33.6282958984375
+      ],
+      "alphaArea": 24630,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 6,
+      "sourceTime": 1.75,
+      "translation": [
+        -3.4242172241210938,
+        -34.36993408203125
+      ],
+      "alphaArea": 22801,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 7,
+      "sourceTime": 1.7916666666666667,
+      "translation": [
+        2.8141632080078125,
+        -31.339447021484375
+      ],
+      "alphaArea": 22567,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 8,
+      "sourceTime": 1.8333333333333333,
+      "translation": [
+        8.78594970703125,
+        -24.903350830078125
+      ],
+      "alphaArea": 22164,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 9,
+      "sourceTime": 1.875,
+      "translation": [
+        9.222335815429688,
+        -18.204452514648438
+      ],
+      "alphaArea": 21838,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 10,
+      "sourceTime": 1.9166666666666667,
+      "translation": [
+        5.2894744873046875,
+        -10.85601806640625
+      ],
+      "alphaArea": 22801,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 11,
+      "sourceTime": 1.9583333333333333,
+      "translation": [
+        -2.1973724365234375,
+        -4.3152923583984375
+      ],
+      "alphaArea": 23190,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 12,
+      "sourceTime": 2.0,
+      "translation": [
+        -13.1650390625,
+        -1.114776611328125
+      ],
+      "alphaArea": 22711,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 13,
+      "sourceTime": 2.0416666666666665,
+      "translation": [
+        -23.52093505859375,
+        3.034515380859375
+      ],
+      "alphaArea": 23695,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 14,
+      "sourceTime": 2.0833333333333335,
+      "translation": [
+        -29.262802124023438,
+        5.2434539794921875
+      ],
+      "alphaArea": 23479,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 15,
+      "sourceTime": 2.125,
+      "translation": [
+        -33.54693603515625,
+        6.183509826660156
+      ],
+      "alphaArea": 24112,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 16,
+      "sourceTime": 2.1666666666666665,
+      "translation": [
+        -34.69384765625,
+        8.118362426757812
+      ],
+      "alphaArea": 23788,
+      "trackedPoints": 119
+    },
+    {
+      "frame": 17,
+      "sourceTime": 2.2083333333333335,
+      "translation": [
+        -36.906494140625,
+        9.440399169921875
+      ],
+      "alphaArea": 22964,
+      "trackedPoints": 119
+    }
+  ],
+  "preparedFrameSHA256": [
+    "6060fa179021e1ea1c30fe2987d10dcf733b57784196e16468427e94767a188c",
+    "06945b93b4cbc9005f643b161a59342c20129e3c8bd8839e9572a173546919fb",
+    "6254e377fcd3056fe9951cde14f961e710aa331ccede04cb759415bdf57e719a",
+    "1e38b4b6c5ea16383084b40d08401c904cfdc708a5570547d3dbbad6551262d1",
+    "69bd8fffe20b88c240336c7e6682044458f8ed3d134723a59c072b76a7699939",
+    "7590ee5ccb7c1e970c685f969ef755b33fe208043fc5003912b703418401851a",
+    "11b1e182101ceee313a8ea806759aed32dab96560ba268f6655f1cda4d79c281",
+    "98700321990c568d86390f78698ef503b42e6482ee5738fb45c9fc2f0b6acc59",
+    "bdba72b024b0487e1e6d0105c8bc216acc47d44826d5661a8a3a80f04ab8e9ca",
+    "55d120cacfb46c431b2a9ffdc36d357d38aea8fc6c4164cc01dcc9fc799dda3e",
+    "aa0ed65fab9d8d30df233ec0b7d010ff6b63fc90afde47316cf0dc1df885d760",
+    "33d0c5ce6a16095c8a51c9747de186446cbed0a6e463420b20134a2efd72cbfa",
+    "d48054106ad0d821af163f414087833e9917e92a21719ec1d995f3abc8f32124",
+    "b917f60c03465bbec7704ea7af4e58adf6dcf9e5313f392dcc0c8453e182fc40",
+    "a42c5b41a77df5c013c0b38a6fcc71821256928a77b5c2ffff8b3255acde6bc4",
+    "d617547a5b5236042f2bb9caafa873386cb582deab98f85de3a549a97e096d34",
+    "c9434395d5c2a3fe22376af579d5965e45d892ad87fad8673872589eb7beef75",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c",
+    "e965dce514a4db35c3286ce208e63b4348567ad86196d1e42dfb179561e8400c"
+  ]
+}

@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.2.2 - 2026-12-03
+
+- Choose a video section before rendering, keep a preferred take while trying
+  another, compare both results and export the selected take for further editing.
+- Label effect controls with actual units and useful slider marks, keep audio on
+  by default, and fix file browsing and internal navigation in the browser.
+- Add a first-time guide and a flower before/after example, preserving the source
+  color and frame rate. Refine page titles and the datamoshing guide.
+- Give the desktop flower icon a transparent background. On macOS, corrupt the
+  logo itself with repeated motion prediction, then refresh the resting flower;
+  add replay and reduced motion.
+- Official desktop builds check for signed updates, download them in the
+  background, and offer installation once processing is idle and results are saved.
+- Show the installed desktop version and add a native Check for Updates command.
+- Publish complete, validated cross-platform update feeds with the release;
+  retain license activation and keep source-built copies on their own update path.
+
 ## v0.2.1 - 2026-06-06
 
 - Ship prebuilt desktop binaries: a CI release matrix (macOS/Windows/Linux) builds

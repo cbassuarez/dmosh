@@ -22,7 +22,11 @@ server-side "heavy mode" would plug in.
 
 ## Release
 
-Current release: [v0.2.1](https://github.com/cbassuarez/dmosh/releases/tag/v0.2.1).
+Current release: [v0.2.2](https://github.com/cbassuarez/dmosh/releases/tag/v0.2.2).
+
+Official desktop builds support signed in-app updates from v0.2.2. See
+[desktop release and signing instructions](docs/desktop-releases.md) for setup,
+validation, and the one-time manual upgrade from older versions.
 
 v0.2.0 added the **native desktop app** (Tauri + a Rust engine, with an ffmpeg
 sidecar and trial/license gating), a refined light-theme UI with a real-time

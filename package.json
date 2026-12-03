@@ -1,7 +1,7 @@
 {
   "name": "dmosh",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "scripts": {
     "copy-ffmpeg-core": "node scripts/copy-ffmpeg-core.mjs",
@@ -19,16 +19,20 @@
     "fetch-ffmpeg": "node scripts/fetch-ffmpeg-sidecar.mjs",
     "brand": "node scripts/make-brand-assets.mjs",
     "tauri:dev": "node scripts/fetch-ffmpeg-sidecar.mjs && tauri dev",
-    "tauri:build": "node scripts/fetch-ffmpeg-sidecar.mjs && tauri build"
+    "tauri:build": "node scripts/fetch-ffmpeg-sidecar.mjs && tauri build",
+    "setup:updater-signing": "node scripts/setup-updater-signing.mjs",
+    "brand:dock": "node scripts/make-dock-flower.mjs"
   },
   "dependencies": {
     "@ffmpeg/core": "^0.12.10",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
-    "@tauri-apps/api": "^2.11.0",
-    "@tauri-apps/plugin-dialog": "^2.7.1",
-    "@tauri-apps/plugin-fs": "^2.5.1",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
     "@tauri-apps/plugin-opener": "^2.5.4",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "framer-motion": "^12.23.25",
     "lucide-react": "^0.555.0",
     "mp4-muxer": "^5.2.2",
@@ -39,7 +43,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.57.0",
-    "@tauri-apps/cli": "^2.11.2",
+    "@tauri-apps/cli": "^2.13.0",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.0",
     "@types/jsdom": "^27.0.0",

@@ -1,0 +1,159 @@
+{
+  "format": "DMOSHDK1",
+  "size": 256,
+  "fps": 24,
+  "count": 84,
+  "durationSeconds": 3.5,
+  "timeline": {
+    "logoHold": [
+      0,
+      9
+    ],
+    "predictedLogo": [
+      10,
+      69
+    ],
+    "damageHold": [
+      70,
+      74
+    ],
+    "keyframeRefresh": [
+      75,
+      83
+    ]
+  },
+  "source": {
+    "file": "public/examples/flower-source.mp4",
+    "sha256": "6ec0d143f9e9dda46d0700271e4788369cabff4779407e6f90b1345a42714c6f",
+    "credit": {
+      "title": "Flower field",
+      "creator": "Sebastian Suarez-Solis",
+      "license": "User-owned footage, used with permission"
+    },
+    "use": "Motion donor only; no source-video image pixels are used in the icon."
+  },
+  "artwork": {
+    "file": "assets/brand/flower-transparent.png",
+    "sha256": "cc162f3e01a31ec164c86749cec9e0e4d90116c6f61ccaa397ec460c6c749806",
+    "original": "assets/brand/source.png",
+    "originalSHA256": "2a5c5f073cd8d28c32ff3c6f78d4bdc392e95f9ef1d1da395c52120196a13280",
+    "preparation": "Background removed from existing corrupted flower with imagegen; original preserved. No opaque tile, extra shadow or silhouette mask."
+  },
+  "prediction": {
+    "crop": [
+      300,
+      160,
+      320,
+      380
+    ],
+    "source_frames": 144,
+    "motion_energy": [
+      41.47417449951172,
+      40.41408157348633,
+      21.856821060180664,
+      5.611685752868652,
+      5.553472995758057,
+      10.715794563293457,
+      2.7454326152801514,
+      4.6102375984191895,
+      7.240931987762451,
+      5.639805793762207,
+      7.85442590713501,
+      20.99552345275879,
+      23.588560104370117,
+      17.13273811340332,
+      7.314417362213135,
+      20.931028366088867,
+      36.782501220703125,
+      26.296926498413086,
+      14.507059097290039,
+      5.684084892272949,
+      3.686018705368042,
+      6.818968772888184,
+      3.338747262954712,
+      6.2024431228637695,
+      5.2386322021484375,
+      4.181784152984619,
+      1.8575382232666016,
+      1.1952117681503296,
+      1.909226655960083,
+      2.313039779663086,
+      3.5103766918182373,
+      8.302876472473145,
+      10.157642364501953,
+      9.455466270446777,
+      6.287396430969238,
+      7.705691814422607,
+      9.358538627624512,
+      5.189458847045898,
+      7.4766526222229,
+      4.329944610595703,
+      3.663067102432251,
+      2.805724620819092,
+      5.99720573425293,
+      6.430933475494385,
+      11.845878601074219,
+      6.884322166442871,
+      3.627756118774414,
+      5.413337230682373,
+      5.875729560852051,
+      3.176093816757202,
+      4.780190944671631,
+      12.279257774353027,
+      17.77518653869629,
+      15.261245727539062,
+      13.358904838562012,
+      6.813838005065918,
+      6.963653564453125,
+      8.030879020690918,
+      10.152729988098145,
+      8.12824535369873,
+      9.59722900390625,
+      9.655292510986328,
+      11.566283226013184,
+      7.488803386688232,
+      5.553623676300049,
+      6.0722575187683105
+    ],
+    "method": "Source optical flow, camera median removed; 8px macroblock quantization; repeated nearest-neighbor motion-compensated RGBA prediction with skip blocks and an anchored petal cluster; exact-logo I-frame refresh.",
+    "logo": "assets/brand/dock-still.png",
+    "donor": "public/examples/flower-source.mp4",
+    "size": 256,
+    "logo_sha256": "c2d06d3baac49dd24d26bb37f493e32cd939e6815f0d9019dfccdf42c2314a1a",
+    "donor_sha256": "6ec0d143f9e9dda46d0700271e4788369cabff4779407e6f90b1345a42714c6f",
+    "still": "assets/brand/dock-still.png",
+    "still_sha256": "c2d06d3baac49dd24d26bb37f493e32cd939e6815f0d9019dfccdf42c2314a1a",
+    "tools": {
+      "python": "3.14.7",
+      "opencv": "5.1.0",
+      "numpy": "2.5.5",
+      "pillow": "13.0.0"
+    },
+    "fps": 24,
+    "frames": 84,
+    "still_frames": [
+      0,
+      9
+    ],
+    "predicted_frames": [
+      10,
+      69
+    ],
+    "damage_hold": [
+      70,
+      74
+    ],
+    "keyframe_refresh": [
+      75,
+      83
+    ],
+    "source_colors_used": false,
+    "generatorSHA256": "eb71ef57c792e29a068203c208a58efd82e002ffbb475432c869cfd70ef487b1"
+  },
+  "bundleIcon": "src-tauri/icons/icon-f0394c3b3370.icns",
+  "bundleIconSHA256": "f0394c3b33708d8654f01b94e5a39f77d57b41664f5c0571aad3d26c595f1e0a",
+  "stillSHA256": "c2d06d3baac49dd24d26bb37f493e32cd939e6815f0d9019dfccdf42c2314a1a",
+  "bankSHA256": "8863751f835bd1842820a164a807c790eb23b079146ccdd8a702dda0f02720af",
+  "initialAndFinalHoldsByteIdenticalToStill": true,
+  "previewBackground": "GIF retains palette transparency; MP4 preview is composited on #202225. Native PNG bank retains full alpha."
+}

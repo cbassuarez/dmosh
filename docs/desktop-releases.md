@@ -1,0 +1,197 @@
+# Desktop releases and automatic updates
+
+Official desktop builds use Tauri's signed updater and a public GitHub Releases
+feed. This adds no account or license-server requirement. Activation and trial
+use remain in the existing app-data `license.json`, outside the app bundle.
+Keep the identifier `art.dmosh.desktop` and the existing license public key.
+
+The first updater-enabled release is **0.2.2**. Users on 0.2.1 or earlier must
+install it manually once. Future versions can then be downloaded in the app.
+Self-built unlocked copies do not join the official trial/license update channel.
+
+## Signing setup
+
+The committed public key in `src-tauri/tauri.conf.json` verifies updates. The
+matching private key belongs in GitHub repository secret
+`TAURI_SIGNING_PRIVATE_KEY`; its password belongs in
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Never commit the private key or password,
+and keep an independent secure backup. A private key cannot be recovered from
+the public key or from GitHub after upload. Losing it would strand existing
+clients until they manually install a new trust key.
+
+The local setup/recovery command is:
+
+```sh
+npm run setup:updater-signing
+```
+
+It keeps the encrypted key backup under the gitignored
+`.release-secrets/updater/` directory with owner-only access (directory mode
+`0700`, files `0600`), validates a real signed probe before provisioning the
+repository secrets, and preserves the committed trust root. Store a secure
+independent copy of the protected backup and its password before relying on
+GitHub alone. Recovery must use the existing matching key; the setup must not
+silently replace a committed updater public key.
+
+Updater signing is separate from the existing license-signing key and from
+Apple Developer ID/Windows code signing. The existing macOS signing and
+notarization configuration is retained. Without Apple signing credentials,
+macOS artifacts remain ad-hoc signed and may need **Open Anyway** on first
+launch; updater signatures do not remove Gatekeeper requirements.
+
+macOS packages also contain a static `NSDockTilePlugIn` for the transparent
+closed-app Dock icon. The bundle hook compiles and signs it before app signing;
+release validation checks its signature, both Mac architectures, registration,
+and artwork. Supplying `APPLE_CERTIFICATE` requires its password and an explicit
+`APPLE_SIGNING_IDENTITY`. The hook imports it into a private temporary keychain
+and removes that keychain afterward; it does not change the user's keychain
+search list. See [Dock artwork and native acceptance](dock-flower.md).
+
+Normal DIY builds leave `createUpdaterArtifacts` disabled so they do not require
+our signing key. Official builds combine `tauri.conf.json` with the
+`tauri.release.conf.json` overlay and `--features licensed` to generate signed
+update packages. To reproduce an official build locally, provide the signing
+environment variables without printing them, fetch a portable FFmpeg with
+`DMOSH_RELEASE=1`, then run:
+
+```sh
+npm run tauri:checked -- build --features licensed --config src-tauri/tauri.release.conf.json -- --locked
+```
+
+## Normal release
+
+1. Update `package.json` (and its npm lockfile),
+   `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` (and its Cargo lockfile)
+   to exactly the same stable version. Update release notes and complete the
+   installed-build acceptance checks below.
+2. Commit and push the reviewed changes, then create and push the matching
+   `vMAJOR.MINOR.PATCH` tag. This triggers `.github/workflows/release.yml`.
+3. The planning job checks out that tag, validates the version and public key,
+   requires matching nonempty changelog notes, refuses published tags or version downgrades, confirms the signing secret
+   exists, and runs lint and tests. Build jobs then check out the exact resolved
+   commit. Every platform runs the locked native workspace tests with licensing
+   enabled; macOS and Linux also check the unlocked source-build configuration.
+   They produce macOS Apple Silicon, Windows x64, and Linux x64 bundles.
+4. Each build clears its cached bundle output before packaging and rejects
+   installer filenames containing another version. It stages the ordinary installers, update packages, signatures, and
+   metadata with SHA-256 checksums as an isolated workflow artifact. The jobs
+   cannot publish a release or change the live update feed.
+5. A final job checks all three platforms, versions, source commits and
+   checksums, then verifies every generated signature with standard `minisign`
+   against the committed public key. It uploads into a draft release and checks
+   GitHub's uploaded asset digests (or re-downloads and hashes if digest metadata
+   is unavailable). Stale or unexpected assets in a draft block promotion.
+   Only after every check passes does it publish the release
+   and mark it latest. The existing public feed stays unchanged on failure.
+
+Releases are serialized, and published assets are immutable to this workflow.
+Rerunning a failed build can repair a draft. A published release needs a new
+version; never replace an updater package at the same public URL.
+
+For manual dispatch, supply an existing tag. `only=all` builds and publishes the
+complete release. `only=macos`, `windows`, or `linux` builds only that platform
+and uploads to a **draft** without updating the feed. It cannot repair a public
+release; run all platforms for the next version instead. A full run is required
+to publish a draft, even if partial runs have already filled it.
+
+## Update feed and packages
+
+The app checks:
+
+`https://github.com/cbassuarez/dmosh/releases/latest/download/latest.json`
+
+The manifest uses a stable SemVer, release notes, publication time, immutable
+tag-specific download URLs, and the actual base64 `.sig` content. Package URLs
+never point to `releases/latest/download`, so a subsequent release cannot change
+the bytes behind a previously discovered update.
+
+| Installed distribution | Update manifest key | Package |
+| --- | --- | --- |
+| macOS Apple Silicon `.app` / `.dmg` | `darwin-aarch64-app` | Complete `.app.tar.gz` |
+| Windows x64 NSIS | `windows-x86_64-nsis` | Signed NSIS setup `.exe` |
+| Windows x64 MSI | `windows-x86_64-msi` | Signed MSI, when MSI is built |
+| Linux x64 AppImage | `linux-x86_64-appimage` | Signed AppImage |
+
+Base keys `darwin-aarch64`, `windows-x86_64`, and `linux-x86_64` are included for
+clients using the original Tauri target format. The Windows base key selects
+NSIS. Ordinary Linux `.deb` / `.rpm` downloads remain available; use the
+package manager or a manual download for those distributions. Intel macOS is
+not part of the current build matrix; add and acceptance-test that architecture
+before advertising it in the feed.
+
+An update replaces the complete app, including the Rust engine, frontend and
+bundled FFmpeg. Release FFmpeg acquisition fails on download or codec failure;
+it never silently falls back to a developer's system FFmpeg. macOS builds also
+reject FFmpeg binaries linked to non-system libraries.
+
+## Installed-build acceptance
+
+Source tests and signature checks do not prove an installed app can replace
+itself. Before shipping the first updater release, exercise an older installed
+test build against a higher version on every supported installer and OS:
+
+- Check on launch, manual **Check for updates…**, periodic checks, offline launch,
+  no-update response, release notes, download progress and retry after a lost
+  connection.
+- Corrupt a signed test package and verify installation is rejected. Sign with
+  another key and verify rejection. Keep test feeds isolated from the public
+  stable feed.
+- Confirm an active render and an unsaved output prevent installation. Save the
+  output, install, restart, and verify the displayed installed version changed.
+- Verify the existing activation/trial count and settings survive. Process and
+  save a real video after updating to exercise the bundled FFmpeg.
+- Check writable installation paths and OS permission prompts. Windows exits
+  during installer execution; macOS/Linux require a relaunch to run new code.
+- Fail one platform job and confirm no partial release becomes public. Retry the
+  draft, and verify all manifest URLs, uploaded digests and signatures before
+  its promotion.
+
+For a bad published release, publish the correction as a higher patch version.
+Clients do not automatically downgrade. Rotate the updater key only through a
+planned bridge release signed by the old key; changing the committed public key
+alone cannot update clients that still trust the previous key.
+
+## Local validation for 0.2.2 (2026-12-02)
+
+- 74 JavaScript tests passed, including updater lifecycle, unsaved-output/save
+  protection, release staging and signing-key probe verification. Lint,
+  TypeScript/Vite build, release YAML parsing and version checks passed.
+- Eight Rust workspace tests passed with official licensing enabled; the
+  default unlocked desktop also passed `cargo check` with the locked graph.
+- A separately identified macOS test app used an isolated localhost feed and a
+  test-only key. It rejected a corrupted signed package while remaining on
+  0.2.2, retried the valid package, installed and relaunched as 0.2.3, then
+  reported that it was current. Its replaced app passed strict deep codesign
+  verification. The test feed was stopped afterward; its HTTP configuration
+  and test key are outside the repository.
+- The production-config 0.2.2 macOS app, DMG and updater archive were built
+  locally. Strict deep codesign and DMG checksum verification passed, and the
+  updater archive verified against the committed public key. The actual Mac
+  assets also passed release staging/manifest validation.
+
+These local builds are ad-hoc signed; Apple notarization is not configured.
+Windows/Linux installed-upgrade acceptance, native activation retention,
+post-update native import/export, and live GitHub release promotion remain
+separate checks before shipping. No tag
+was pushed and no public release/feed was changed during this validation.
+
+Other app work arrived in the shared workspace after these Mac packages were
+built. All 57 updater/signing/release-focused tests and TypeScript passed again
+against that combined source; its final combined native build still needs its
+own acceptance. The Mac artifacts above represent the updater validation
+snapshot, not the later unrelated app changes.
+
+## Combined release validation for 0.2.2 (2026-12-03)
+
+- The combined source passed lint, the production TypeScript/Vite build,
+  181 JavaScript tests, 26 Rust workspace tests with licensing enabled, and
+  the locked unlocked-source configuration check.
+- A fresh combined Mac app, DMG and signed updater archive were built. Strict
+  deep codesign, DMG checksums and updater signature verification passed.
+  The packaged Dock plug-in passed native rendering and attach/detach checks;
+  the packaged ICNS matched the expected artwork. The separate NSWorkspace
+  file-icon diagnostic still shows macOS framing, as documented above.
+- The release workflow now uses the supported Apple Silicon macos-15 runner.
+  The release job builds every platform from the tag and verifies all packages
+  before publishing. These local checks do not establish Windows/Linux
+  installed upgrades, activation retention or full compositor acceptance.

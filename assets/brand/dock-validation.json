@@ -1,0 +1,256 @@
+{
+  "date": "2026-12-02",
+  "bankSHA256": "8863751f835bd1842820a164a807c790eb23b079146ccdd8a702dda0f02720af",
+  "nativeModuleSHA256": "7d525b9a0fd51a0b4d010fc67ebc98ef3c24990c8b816065c7a97c16bc80fed8",
+  "animated": {
+    "launchAndReplayStarts": 2,
+    "frameEvents": 91,
+    "lastEvents": [
+      "frame-083 3461ms",
+      "still 3502ms",
+      "restored 5003ms"
+    ],
+    "comparisons": [
+      {
+        "label": "frame0",
+        "actual_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 75.43278503417969,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.6690521240234375
+        },
+        "alpha_max_error": 0,
+        "alpha_mean_error": 0,
+        "alpha_normalized_mean_error": 0,
+        "expected_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 75.43278503417969,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.6690521240234375
+        },
+        "expected_transparent_region_alpha_mean": 0.014254110885579402,
+        "opaque_rgb_mean_error": 0.022080489351385624,
+        "opaque_rgb_p95_error": 0,
+        "passed": true,
+        "rgba_normalized_mean_error": 0.000019387637867647058,
+        "unexpected_opaque_corners": false
+      },
+      {
+        "label": "frame42",
+        "actual_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 54.61326599121094,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.7527313232421875
+        },
+        "alpha_max_error": 0,
+        "alpha_mean_error": 0,
+        "alpha_normalized_mean_error": 0,
+        "expected_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 54.61326599121094,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.7527313232421875
+        },
+        "expected_transparent_region_alpha_mean": 0.01200056759441325,
+        "opaque_rgb_mean_error": 0.026356711736643737,
+        "opaque_rgb_p95_error": 0,
+        "passed": true,
+        "rgba_normalized_mean_error": 0.00001573749617034314,
+        "unexpected_opaque_corners": false
+      },
+      {
+        "label": "resting",
+        "actual_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 75.412109375,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.671173095703125
+        },
+        "alpha_max_error": 0,
+        "alpha_mean_error": 0,
+        "alpha_normalized_mean_error": 0,
+        "expected_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 75.412109375,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.671173095703125
+        },
+        "expected_transparent_region_alpha_mean": 0.011503660255535852,
+        "opaque_rgb_mean_error": 0.02156610561240657,
+        "opaque_rgb_p95_error": 0,
+        "passed": true,
+        "rgba_normalized_mean_error": 0.000018879011565563726,
+        "unexpected_opaque_corners": false
+      },
+      {
+        "label": "quit",
+        "actual_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 75.412109375,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.671173095703125
+        },
+        "alpha_max_error": 0,
+        "alpha_mean_error": 0,
+        "alpha_normalized_mean_error": 0,
+        "expected_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 75.412109375,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.671173095703125
+        },
+        "expected_transparent_region_alpha_mean": 0.011503660255535852,
+        "opaque_rgb_mean_error": 0.02156610561240657,
+        "opaque_rgb_p95_error": 0,
+        "passed": true,
+        "rgba_normalized_mean_error": 0.000018879011565563726,
+        "unexpected_opaque_corners": false
+      }
+    ]
+  },
+  "reduced": {
+    "frameEvents": 0,
+    "events": [
+      "original 0ms",
+      "reduced-motion 0ms",
+      "reduced-motion 0ms",
+      "restored 5268ms"
+    ],
+    "comparisons": [
+      {
+        "label": "reduced-motion",
+        "actual_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 75.412109375,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.671173095703125
+        },
+        "alpha_max_error": 0,
+        "alpha_mean_error": 0,
+        "alpha_normalized_mean_error": 0,
+        "expected_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 75.412109375,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.671173095703125
+        },
+        "expected_transparent_region_alpha_mean": 0.011503660255535852,
+        "opaque_rgb_mean_error": 0.02156610561240657,
+        "opaque_rgb_p95_error": 0,
+        "passed": true,
+        "rgba_normalized_mean_error": 0.000018879011565563726,
+        "unexpected_opaque_corners": false
+      },
+      {
+        "label": "quit",
+        "actual_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 75.412109375,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.671173095703125
+        },
+        "alpha_max_error": 0,
+        "alpha_mean_error": 0,
+        "alpha_normalized_mean_error": 0,
+        "expected_coverage": {
+          "alpha_max": 255,
+          "alpha_mean": 75.412109375,
+          "corner_alpha_max": 0,
+          "corner_alpha_mean": 0,
+          "transparent_pixel_fraction": 0.671173095703125
+        },
+        "expected_transparent_region_alpha_mean": 0.011503660255535852,
+        "opaque_rgb_mean_error": 0.02156610561240657,
+        "opaque_rgb_p95_error": 0,
+        "passed": true,
+        "rgba_normalized_mean_error": 0.000018879011565563726,
+        "unexpected_opaque_corners": false
+      }
+    ]
+  },
+  "plugin": {
+    "principalClass": "DmoshDockTile",
+    "attachDetachCycles": 3,
+    "detachedTileReleased": true,
+    "passed": true,
+    "comparisons": [
+      {
+        "attachment": 1,
+        "image": {
+          "alpha_max_error": 16,
+          "alpha_normalized_mean_error": 0.00037249396829044115,
+          "corner_alpha_max": 0,
+          "expected_transparent_region_alpha_mean": 0.011882226834218988,
+          "passed": true,
+          "rgba_normalized_mean_error": 0.0005634083467371323,
+          "transparent_pixel_fraction": 0.671173095703125
+        },
+        "view": {
+          "alpha_max_error": 16,
+          "alpha_normalized_mean_error": 0.00037249396829044115,
+          "corner_alpha_max": 0,
+          "expected_transparent_region_alpha_mean": 0.011882226834218988,
+          "passed": true,
+          "rgba_normalized_mean_error": 0.0005634083467371323,
+          "transparent_pixel_fraction": 0.671173095703125
+        }
+      },
+      {
+        "attachment": 2,
+        "image": {
+          "alpha_max_error": 16,
+          "alpha_normalized_mean_error": 0.00037249396829044115,
+          "corner_alpha_max": 0,
+          "expected_transparent_region_alpha_mean": 0.011882226834218988,
+          "passed": true,
+          "rgba_normalized_mean_error": 0.0005634083467371323,
+          "transparent_pixel_fraction": 0.671173095703125
+        },
+        "view": {
+          "alpha_max_error": 16,
+          "alpha_normalized_mean_error": 0.00037249396829044115,
+          "corner_alpha_max": 0,
+          "expected_transparent_region_alpha_mean": 0.011882226834218988,
+          "passed": true,
+          "rgba_normalized_mean_error": 0.0005634083467371323,
+          "transparent_pixel_fraction": 0.671173095703125
+        }
+      }
+    ]
+  },
+  "packaged": {
+    "version": "0.2.2",
+    "iconSHA256": "f0394c3b33708d8654f01b94e5a39f77d57b41664f5c0571aad3d26c595f1e0a",
+    "executableSHA256": "3bf9c959eedf37a6342890a029fa28c3f886e75ca767d05a4d3598da33b7f2fc",
+    "pluginExecutableSHA256": "0336c8f66a8c9dac38f60802c39891acd4df1dcf0c164e3e58215fee82d3506d",
+    "checks": [
+      "deep strict codesign",
+      "nested plug-in strict codesign",
+      "arm64 and x86_64 plug-in architectures",
+      "NSDockTilePlugIn registration",
+      "identical packaged and plug-in ICNS",
+      "DMG checksum",
+      "updater archive signature"
+    ],
+    "appleSigning": "ad-hoc; not notarized"
+  },
+  "tests": {
+    "productionAssets": 2,
+    "releaseAndSignatures": 32,
+    "licensedDesktopLibrary": 10,
+    "typecheckAndViteBuild": "passed"
+  },
+  "scope": "Real NSApplication readback and exit lifecycle in an isolated native app; actual packaged plug-in loaded/rendered with a local host. Closed-app system Dock discovery/reload and full on-screen compositor were not captured. Finder/Spotlight may still apply system icon treatment."
+}

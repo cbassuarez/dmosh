@@ -1,4 +1,5 @@
 mod license;
+mod dock_icon;
 
 use std::path::PathBuf;
 
@@ -97,6 +98,17 @@ fn activate(app: AppHandle, key: String) -> Result<license::Status, String> {
     license::activate(&app, &key)
 }
 
+/// Only official desktop builds follow the official update channel. In
+/// particular, a source-built unlocked app must never replace itself with a
+/// trial build. Linux package-manager installations retain their own update
+/// path; the in-app channel distributes AppImages on Linux.
+#[tauri::command]
+fn updater_enabled() -> bool {
+    use tauri::utils::{config::BundleType, platform::bundle_type};
+    cfg!(feature = "licensed")
+        && matches!(bundle_type(), Some(BundleType::App | BundleType::Nsis | BundleType::Msi | BundleType::AppImage))
+}
+
 /// Point the engine at the bundled ffmpeg sidecar (placed next to the executable
 /// by Tauri's `externalBin`). An explicit `DMOSH_FFMPEG` env wins; otherwise we
 /// fall through to a system `ffmpeg` on PATH (e.g. self-compiled dev runs).
@@ -118,12 +130,21 @@ fn configure_ffmpeg() {
 /// (open/save/mosh/links); standard items (quit, copy/paste, …) are handled by
 /// the OS so the license-key field and friends behave natively.
 fn build_menu<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let check_updates = MenuItem::with_id(
+        handle,
+        "check-updates",
+        "Check for Updates…",
+        updater_enabled(),
+        None::<&str>,
+    )?;
     let app_menu = Submenu::with_items(
         handle,
         "dmosh",
         true,
         &[
             &PredefinedMenuItem::about(handle, Some("dmosh"), None)?,
+            &MenuItem::with_id(handle, "replay-dock", "Replay Flower Animation", cfg!(target_os = "macos"), None::<&str>)?,
+            &check_updates,
             &PredefinedMenuItem::separator(handle)?,
             &PredefinedMenuItem::hide(handle, None)?,
             &PredefinedMenuItem::quit(handle, None)?,
@@ -169,17 +190,44 @@ fn build_menu<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     configure_ffmpeg();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "licensed")]
+    let builder = builder
+        // Two app processes must not race to replace the same installation,
+        // or install while another window still owns unsaved work.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            use tauri::Manager;
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            dock_icon::install(app.handle());
+            Ok(())
+        })
         .menu(|handle| build_menu(handle))
         .on_menu_event(|app, event| {
             let id = event.id().0.as_str();
-            if matches!(id, "open" | "save" | "mosh" | "github" | "sponsor") {
+            if id == "replay-dock" {
+                dock_icon::replay(app);
+                return;
+            }
+            if matches!(id, "open" | "save" | "mosh" | "github" | "sponsor" | "check-updates") {
                 let _ = app.emit("menu", id);
             }
         })
-        .invoke_handler(tauri::generate_handler![mosh, write_file, license_status, activate])
-        .run(tauri::generate_context!())
-        .expect("error while running dmosh");
+        .invoke_handler(tauri::generate_handler![mosh, write_file, license_status, activate, updater_enabled])
+        .build(tauri::generate_context!())
+        .expect("error while building dmosh")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                dock_icon::shutdown(app);
+            }
+        });
 }

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "updater",
+  "description": "Allow official desktop builds to download signed updates and restart.",
+  "windows": ["main"],
+  "permissions": ["updater:default", "process:allow-restart"]
+}
