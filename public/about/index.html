@@ -3,22 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>About dmosh — Free Online Datamoshing</title>
-    <meta name="description" content="dmosh is a free online datamosher and open-source desktop app. Learn how datamoshing works, how to datamosh a video, and what each effect does." />
+    <title>How to datamosh a video with dmosh</title>
+    <meta name="description" content="Learn how to datamosh a video with dmosh. Follow the flower example to choose a section, set frame effects and export an MP4." />
     <link rel="canonical" href="https://dmosh.com/about/" />
     <meta name="theme-color" content="#ffffff" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="dmosh" />
-    <meta property="og:title" content="About dmosh — Free Online Datamoshing" />
-    <meta property="og:description" content="A free browser datamosher with compressed-frame effects, optical-flow warping, and a native desktop version." />
+    <meta property="og:title" content="How to datamosh a video with dmosh" />
+    <meta property="og:description" content="Learn how to datamosh a video with dmosh. Follow the flower example to choose a section, set frame effects and export an MP4." />
     <meta property="og:url" content="https://dmosh.com/about/" />
     <meta property="og:image" content="https://dmosh.com/examples/flower-comparison.jpg?v=shuffle35" />
     <meta property="og:image:width" content="960" />
     <meta property="og:image:height" content="540" />
     <meta property="og:image:alt" content="Flower footage before and after processing in dmosh." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="About dmosh — Free Online Datamoshing" />
-    <meta name="twitter:description" content="How dmosh works, how to datamosh a video, and the browser and desktop versions." />
+    <meta name="twitter:title" content="How to datamosh a video with dmosh" />
+    <meta name="twitter:description" content="Learn how to datamosh a video with dmosh. Follow the flower example to choose a section, set frame effects and export an MP4." />
     <meta name="twitter:image" content="https://dmosh.com/examples/flower-comparison.jpg?v=shuffle35" />
     <meta name="twitter:image:alt" content="Flower footage before and after processing in dmosh." />
     <link rel="icon" href="/favicon.ico" sizes="any" />
@@ -30,11 +30,11 @@
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "AboutPage",
+        "@type": "WebPage",
         "@id": "https://dmosh.com/about/#webpage",
-        "name": "About dmosh — Free Online Datamoshing",
+        "name": "How to datamosh a video with dmosh",
         "url": "https://dmosh.com/about/",
-        "description": "How dmosh works, what datamoshing does to video, and how to use the free browser editor or native desktop app.",
+        "description": "Learn how to datamosh a video with dmosh. Follow the flower example to choose a section, set frame effects and export an MP4.",
         "inLanguage": "en",
         "isPartOf": { "@id": "https://dmosh.com/#website" },
         "primaryImageOfPage": "https://dmosh.com/examples/flower-comparison.jpg?v=shuffle35",
@@ -61,11 +61,11 @@
   </head>
   <body class="document-page">
     <header class="site-header">
-      <h1 class="site-identity">
+      <div class="site-identity">
         <a class="site-brand" href="/" aria-label="dmosh editor">dmosh</a>
         <span class="site-separator" aria-hidden="true"></span>
         <span class="site-description">free online datamosher</span>
-      </h1>
+      </div>
       <nav class="site-nav" aria-label="dmosh links">
         <a class="site-link" href="/">editor</a>
         <a class="site-link" href="/buy/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m4-5 5 5 5-5"/></svg> desktop build</a>
@@ -75,9 +75,10 @@
       </nav>
     </header>
     <main class="document">
-      <p>dmosh is a free online datamosher for video clips. It creates datamoshing effects by changing compressed video frames, with a separate optical-flow mode that works on the decoded image.</p>
+      <h1>How to datamosh a video</h1>
+      <p>This guide uses dmosh, a free online datamosher, to create datamoshing effects from a video clip.</p>
 
-      <figure class="video-comparison" data-video-comparison>
+      <figure id="example" class="video-comparison" data-video-comparison>
         <div class="comparison-stage">
           <video data-comparison-video muted loop playsinline preload="metadata" width="1920" height="540" aria-hidden="true" tabindex="-1">
             <source src="/examples/flower-comparison.mp4?v=shuffle35" type="video/mp4" />
@@ -94,25 +95,31 @@
         </figcaption>
       </figure>
 
-      <h2>What is datamoshing?</h2>
+      <h2 id="what-is-datamoshing">What is datamoshing?</h2>
       <p>Compressed video stores some frames as complete pictures (I-frames). Other frames use earlier pictures and the changes needed to build the next one (P-frames). Removing, repeating, or rearranging these frames can make motion carry across the wrong image.</p>
       <p>For its frame-based effects, dmosh converts video to MPEG-4, changes the frame sequence, then exports an MP4. Your original file is not modified.</p>
 
-      <h2>How to datamosh a video</h2>
-      <p>Drop a clip into the Source panel, choose a section with In and Out, select an effect, and press Mosh. Each effect labels its controls in the units it uses. Effect range sets where the effect applies within the section.</p>
-      <p>To reproduce the example above, load the <a href="/examples/flower-source.mp4?v=shuffle35" download>source clip</a> in the <a href="/">editor</a>. Select <strong>P-frame shuffle</strong>, set <strong>Shuffle group size</strong> to <strong>6 frames</strong> and <strong>Codec compression</strong> to <strong>6</strong>, leave <strong>Effect range</strong> at <strong>whole section</strong> and <strong>Keep audio</strong> off, then press Mosh. <a href="/examples/flower-result.mp4?v=shuffle35" download>Download the rendered result</a>.</p>
+      <h2 id="how-to-datamosh">Try the flower example</h2>
+      <ol>
+        <li>Download the <a href="/examples/flower-source.mp4?v=shuffle35" download>source clip</a> and add it in <strong>Source</strong> in the <a href="/">editor</a>. Leave <strong>Section</strong> at <strong>whole clip</strong>.</li>
+        <li>Select <strong>P-frame shuffle</strong> and set <strong>Shuffle group size</strong> to <strong>6 frames</strong>.</li>
+        <li>Open <strong>Codec compression</strong> and set it to <strong>6</strong>. Leave <strong>Effect range</strong> at <strong>whole section</strong> and <strong>Keep audio</strong> off.</li>
+        <li>Review the preview, press <strong>Mosh</strong>, then play or download the result. Takes stay in this tab; download them to keep them.</li>
+      </ol>
+      <p><a href="/examples/flower-result.mp4?v=shuffle35" download>Download the rendered example</a>.</p>
+      <p><strong>Section</strong> chooses the footage to process, using <strong>In</strong> and <strong>Out</strong>. <strong>Effect range</strong> chooses where the effect applies within that section.</p>
       <p>For a transition, select I-frame removal and load clips A and B. Keep audio includes sound from the source; transitions use audio from clip A.</p>
 
-      <h2>Effects</h2>
+      <h2 id="effects">Effects</h2>
       <ul>
-        <li><strong>P-frame duplication</strong> repeats motion to create a continuous smear.</li>
+        <li><strong>P-frame duplication</strong> repeats motion to create a continuous smear. <strong>Frame repetition</strong> counts total uses: 4× means the original frame plus three extra copies.</li>
         <li><strong>Peak-frame repeat</strong> repeats one frame in a burst. <strong>Interval repeat</strong> repeats frames at regular intervals.</li>
         <li><strong>P-frame shuffle</strong> and <strong>P-frame reversal</strong> change the order of motion. <strong>Residual sort</strong> orders frames by the amount of encoded data.</li>
         <li><strong>I-frame removal</strong> removes selected frame types at the join between two clips, letting one image carry into the next.</li>
         <li><strong>Optical-flow warp</strong> estimates movement between images and uses it to distort the previous output. It runs on the graphics processor instead of changing compressed frames. Unsupported browsers or clips fall back to P-frame duplication.</li>
       </ul>
 
-      <h2>Browser and desktop</h2>
+      <h2 id="browser-and-desktop">Browser and desktop</h2>
       <p>The browser editor is free, requires no account, and processes video on your device. Start with short clips. Processing uses reduced resolution, and large files can exceed browser memory.</p>
       <p>The <a href="/buy/">desktop app</a> uses native ffmpeg for faster frame-based effects and larger files. The prebuilt app has a trial and a paid, one-time license. You can also <a href="https://github.com/cbassuarez/dmosh#desktop-app">build it from source for free</a>.</p>
     <footer>dmosh is open source under the <a href="https://github.com/cbassuarez/dmosh/blob/main/LICENSE">MIT license</a>.</footer>

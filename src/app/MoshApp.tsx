@@ -428,7 +428,8 @@ export default function MoshApp() {
 
       {!isDesktop && (
         <p className="shrink-0 border-b border-neutral-200 bg-white px-4 py-2 text-base leading-snug text-neutral-500">
-          Datamosh video with P-frame blooms, melting transitions and optical-flow warping. Free in your browser.
+          dmosh is a free online datamosher for creating datamoshing effects from video and exporting MP4 files.{' '}
+          <a href="/about/#how-to-datamosh" className="underline underline-offset-2 hover:text-neutral-800">How to datamosh a video</a>.
         </p>
       )}
 
