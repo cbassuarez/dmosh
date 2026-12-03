@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import EffectPreview from './EffectPreview'
+import { attachComparisonNote, attachRenderReference } from '../mosh/renderArtifacts'
 
 const mocks = vi.hoisted(() => ({ process: vi.fn() }))
 vi.mock('../mosh/processQueue', () => ({ processMoshQueued: mocks.process }))
@@ -18,17 +19,34 @@ async function advance(ms = 450) {
   await act(async () => { vi.advanceTimersByTime(ms); await Promise.resolve() })
 }
 
+function loadPending(container: HTMLElement) {
+  const pending = container.querySelector('[data-preview-pair][aria-hidden="true"]')!
+  for (const video of pending.querySelectorAll('video')) {
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 2 })
+    Object.defineProperty(video, 'duration', { configurable: true, value: 8 })
+    fireEvent.loadedData(video)
+  }
+}
+
+function shownResult(container: HTMLElement) {
+  return container.querySelector('[data-preview-pair]:not([aria-hidden]) video[aria-label="Preview video"]') as HTMLVideoElement | null
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   mocks.process.mockReset()
   mocks.process.mockResolvedValue(finished)
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
   let id = 0
   vi.stubGlobal('URL', class extends URL {
     static createObjectURL = vi.fn(() => `blob:preview-${++id}`)
     static revokeObjectURL = vi.fn()
   })
 })
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('effect preview requests', () => {
   it('debounces edits into one trimmed preview request', async () => {
@@ -38,12 +56,14 @@ describe('effect preview requests', () => {
     await advance()
     expect(mocks.process).toHaveBeenCalledOnce()
     expect(mocks.process.mock.calls[0][1]).toMatchObject({ intensity: 0.9, compression: 8, preview: true, trim: { start: 4, end: 6 }, maxDimension: 360, keepAudio: false })
-    expect(view.container.querySelector('video')?.src).toBe('blob:preview-1')
+    loadPending(view.container)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-1')
   })
 
   it('invalidates a completed preview when compression changes without altering effect amount', async () => {
     const view = render(<EffectPreview {...props} />)
     await advance()
+    loadPending(view.container)
     view.rerender(<EffectPreview {...props} compression={6} />)
     await advance()
     expect(mocks.process).toHaveBeenCalledTimes(2)
@@ -51,8 +71,9 @@ describe('effect preview requests', () => {
       expect.objectContaining({ intensity: 0.7, compression: 8 }),
       expect.objectContaining({ intensity: 0.7, compression: 6 }),
     ])
+    loadPending(view.container)
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-1')
-    expect(view.container.querySelector('video')?.src).toBe('blob:preview-2')
+    expect(shownResult(view.container)?.src).toBe('blob:preview-3')
   })
 
   it('does not retry a genuine failure until explicitly asked', async () => {
@@ -113,10 +134,126 @@ describe('effect preview requests', () => {
     await advance()
     view.rerender(<EffectPreview {...props} intensity={0.9} />)
     await advance()
-    expect(URL.createObjectURL).toHaveBeenCalledOnce()
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(2)
     await act(async () => { finishOld(finished) })
-    expect(URL.createObjectURL).toHaveBeenCalledOnce()
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(2)
     view.unmount()
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-1')
+  })
+
+  it('keeps the last matched pair through queued work, decoding and failure', async () => {
+    const view = render(<EffectPreview {...props} />)
+    await advance()
+    loadPending(view.container)
+    const result = shownResult(view.container)
+    const reference = view.container.querySelector('[data-preview-pair]:not([aria-hidden]) video[aria-label="Original preview"]') as HTMLVideoElement
+    let finish!: (blob: Blob) => void
+    mocks.process.mockReturnValueOnce(new Promise<Blob>((resolve) => { finish = resolve }))
+    const replacement = new File(['different footage'], 'other.mp4', { type: 'video/mp4' })
+    view.rerender(<EffectPreview {...props} clipA={replacement} sourceUrl="blob:other-source" trim={{ start: 10, end: 14 }} />)
+    expect(shownResult(view.container)).toBe(result)
+    expect(reference.src).toBe('blob:preview-2')
+    expect(screen.getByRole('status').textContent).toContain('showing previous result')
+    await advance()
+    await act(async () => { finish(finished) })
+    expect(shownResult(view.container)).toBe(result)
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:preview-1')
+    loadPending(view.container)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-3')
+    expect(URL.createObjectURL).toHaveBeenNthCalledWith(4, replacement)
+    mocks.process.mockRejectedValueOnce(new Error('Render failed'))
+    view.rerender(<EffectPreview {...props} clipA={replacement} sourceUrl="blob:other-source" trim={{ start: 10, end: 14 }} intensity={0.9} />)
+    await advance()
+    expect(shownResult(view.container)?.src).toBe('blob:preview-3')
+    expect(screen.getByRole('alert').textContent).toContain('showing previous result')
+  })
+
+  it('keeps its completed pair while hidden and reuses it on return', async () => {
+    const view = render(<EffectPreview {...props} />)
+    await advance()
+    loadPending(view.container)
+    view.rerender(<EffectPreview {...props} active={false} />)
+    await advance(10000)
+    view.rerender(<EffectPreview {...props} active />)
+    await advance()
+    expect(mocks.process).toHaveBeenCalledOnce()
+    expect(shownResult(view.container)?.src).toBe('blob:preview-1')
+  })
+
+  it('uses the matched reference artifact without reapplying source trim', async () => {
+    const reference = new Blob(['matched clean frames'])
+    const result = attachRenderReference(new Blob(['processed frames']), reference)
+    mocks.process.mockResolvedValueOnce(result)
+    const view = render(<EffectPreview {...props} seekTime={4} />)
+    await advance()
+    expect(URL.createObjectURL).toHaveBeenNthCalledWith(2, reference)
+    loadPending(view.container)
+    const original = screen.getByLabelText('Original preview') as HTMLVideoElement
+    fireEvent.loadedMetadata(original)
+    expect(original.currentTime).toBe(0)
+    expect((screen.getByLabelText('Preview video') as HTMLVideoElement).currentTime).toBe(0)
+    expect(screen.queryByText('Equal elapsed time. Original holds its last frame.')).toBeNull()
+  })
+
+  it('retains the last good pair if replacement media fails to decode, and allows retry', async () => {
+    const view = render(<EffectPreview {...props} />)
+    await advance()
+    loadPending(view.container)
+    view.rerender(<EffectPreview {...props} intensity={0.9} />)
+    await advance()
+    const pending = view.container.querySelector('[data-preview-pair][aria-hidden="true"]')!
+    fireEvent.error(pending.querySelector('video')!)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-1')
+    expect(screen.getByRole('alert').textContent).toContain('Could not load')
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-3')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry preview' }))
+    await advance()
+    loadPending(view.container)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-5')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keys tracked masks by identity without serializing their pixel frames', async () => {
+    const serializeFrames = vi.fn(() => ['encoded pixels'])
+    const frames = Object.assign(['encoded pixels'], { toJSON: serializeFrames })
+    const mask = { kind: 'subject' as const, width: 512, height: 512, frames }
+    const view = render(<EffectPreview {...props} mask={mask} />)
+    await advance()
+    loadPending(view.container)
+    expect(mocks.process.mock.calls[0][1].mask).toBe(mask)
+    view.rerender(<EffectPreview {...props} mask={mask} compression={6} />)
+    await advance()
+    loadPending(view.container)
+    expect(mocks.process.mock.calls[1][1].mask).toBe(mask)
+    view.rerender(<EffectPreview {...props} mask={mask} compression={6} active={false} />)
+    view.rerender(<EffectPreview {...props} mask={mask} compression={6} active />)
+    await advance()
+    expect(mocks.process).toHaveBeenCalledTimes(2)
+    const inverted = { ...mask, invert: true }
+    view.rerender(<EffectPreview {...props} mask={inverted} compression={6} />)
+    await advance()
+    expect(mocks.process.mock.calls[2][1].mask).toBe(inverted)
+    expect(serializeFrames).not.toHaveBeenCalled()
+    const key = view.container.querySelector('[data-preview-pair][aria-hidden="true"]')!.getAttribute('data-preview-pair')!
+    expect(JSON.parse(key).mask).toMatchObject({ identity: expect.any(Number), invert: true })
+    expect(key).not.toContain('encoded pixels')
+  })
+
+  it('shows an unavailable transition comparison as processed video without an A-only wipe', async () => {
+    const note = 'Original comparison unavailable for clips with different frame clocks. Preview timing is unchanged.'
+    mocks.process.mockResolvedValueOnce(attachComparisonNote(new Blob(['mixed-clock transition']), note))
+    const view = render(<EffectPreview {...props} effect="transition" clipB={new File(['clip b'], 'b.mp4')} />)
+    expect(screen.getByText('Original A')).toBeTruthy()
+    await advance()
+    expect(shownResult(view.container)).toBeNull()
+    const pending = view.container.querySelector('[data-preview-pair][aria-hidden="true"]')!
+    expect(pending.querySelectorAll('video')).toHaveLength(1)
+    loadPending(view.container)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-1')
+    expect(screen.queryByLabelText('Original preview')).toBeNull()
+    expect(screen.queryByRole('slider', { name: 'Original and preview split' })).toBeNull()
+    expect(screen.getByText(note)).toBeTruthy()
+    expect(URL.createObjectURL).toHaveBeenCalledOnce()
+    expect(shownResult(view.container)?.classList.contains('preview-comparison-result')).toBe(false)
   })
 })

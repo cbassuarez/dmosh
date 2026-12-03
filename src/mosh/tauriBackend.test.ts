@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { tauriBackend } from './tauriBackend'
+import { getComparisonNote, getRenderReference } from './renderArtifacts'
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({
@@ -9,7 +10,15 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 beforeEach(() => {
   mocks.invoke.mockReset()
-  mocks.invoke.mockResolvedValue(new ArrayBuffer(4))
+  mocks.invoke.mockImplementation(async (_command: string, args: { comparison?: boolean }) => {
+    if (!args.comparison) return new ArrayBuffer(4)
+    const envelope = new Uint8Array(16)
+    envelope.set([68, 77, 67, 80])
+    new DataView(envelope.buffer).setUint32(4, 4, true)
+    envelope.set([1, 2, 3, 4], 8)
+    envelope.set([5, 6, 7, 8], 12)
+    return envelope.buffer
+  })
 })
 
 describe('native request identity', () => {
@@ -29,13 +38,30 @@ describe('native request identity', () => {
   })
 
   it('marks automatic previews separately from counted final exports', async () => {
-    await tauriBackend.process([new File(['video'], 'phone.mov')], {
+    const result = await tauriBackend.process([new File(['video'], 'phone.mov')], {
       effect: 'shuffle', preview: true, maxDimension: 360, trim: { start: 1, end: 2 },
     })
     expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.objectContaining({
       preview: true,
+      comparison: true,
       options: expect.objectContaining({ maxDimension: 360, trim: { start: 1, end: 2 } }),
     }))
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]))
+    expect(new Uint8Array(await getRenderReference(result)!.arrayBuffer())).toEqual(new Uint8Array([5, 6, 7, 8]))
+  })
+
+  it('forwards both inverted selections and requests the explicit comparison envelope', async () => {
+    const frameRange = { in: 2, out: 7, invert: true }
+    const mask = { kind: 'ellipse' as const, points: [{ x: 0.2, y: 0.1 }, { x: 0.8, y: 0.9 }], invert: true }
+    await tauriBackend.process([new File(['video'], 'clip.mp4')], { effect: 'shuffle', frameRange, mask, comparison: true })
+    expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.objectContaining({
+      comparison: true, preview: false, options: expect.objectContaining({ frameRange, mask }),
+    }))
+  })
+
+  it('rejects an incomplete comparison rather than returning a corrupt MP4', async () => {
+    mocks.invoke.mockResolvedValue(new Uint8Array([68, 77, 67, 80, 250, 0, 0, 0, 1]).buffer)
+    await expect(tauriBackend.process([new File(['video'], 'clip.mp4')], { effect: 'shuffle', comparison: true })).rejects.toThrow('incomplete')
   })
 
   it('does not apply a single-source trim to a two-clip transition', async () => {
@@ -45,6 +71,21 @@ describe('native request identity', () => {
     expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.objectContaining({
       preview: false, options: expect.objectContaining({ trim: null }),
     }))
+  })
+
+  it('requests the mapped A-to-B comparison for transition previews', async () => {
+    const result = await tauriBackend.process([new File(['A'], 'a.mp4'), new File(['B'], 'b.mp4')], { effect: 'transition', preview: true })
+    expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.objectContaining({ comparison: true, preview: true }))
+    expect(getRenderReference(result)?.size).toBe(4)
+  })
+
+  it('keeps a mixed-cadence transition playable when native comparison is unavailable', async () => {
+    const envelope = new Uint8Array([68, 77, 67, 80, 4, 0, 0, 0, 1, 2, 3, 4])
+    mocks.invoke.mockResolvedValue(envelope.buffer)
+    const result = await tauriBackend.process([new File(['A'], 'a.mp4'), new File(['B'], 'b.mp4')], { effect: 'transition', comparison: true })
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]))
+    expect(getRenderReference(result)).toBeUndefined()
+    expect(getComparisonNote(result)).toBe('Original comparison unavailable for clips with different frame clocks. Preview timing is unchanged.')
   })
 
   it.each(['sort', 'reverse', 'shuffle'] as const)('passes explicit compression independently of %s amount through IPC', async (effect) => {

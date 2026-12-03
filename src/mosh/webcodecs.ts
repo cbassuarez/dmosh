@@ -3,6 +3,9 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer'
 import type { MoshOptions, MoshProgress, Range } from './datamosh'
 import { getFFmpeg } from './ffmpeg'
 import { prepareMoshSource, restoreSourceAudio } from './mediaPreparation'
+import { frameIsAffected, rasterizeMask, validateFrameInterval, validateMask, type FrameInterval } from './selection'
+import { attachRenderReference } from './renderArtifacts'
+import { inspectFrameTimeline } from './frameTimeline'
 
 // GPU "flow" datamosh: instead of relying on a lenient codec decoder to smear
 // (which browser WebCodecs decoders refuse to do), we compute optical flow
@@ -145,6 +148,7 @@ function compile(gl: WebGL2RenderingContext, fs: string): WebGLProgram {
 
 interface SmearParams {
   range?: Range
+  frameRange?: FrameInterval
   intensity: number
 }
 
@@ -193,10 +197,16 @@ function runSmear(
   const flowTex = mkTex(gl.RGBA16F, gl.HALF_FLOAT)
   const flowFbo = mkFbo(flowTex)
 
+  const uploadCanvas = new OffscreenCanvas(W, H)
+  const uploadContext = uploadCanvas.getContext('2d')
+  if (!uploadContext) throw new GpuUnsupportedError('no source scaling context')
   const upload = (tex: WebGLTexture, frame: VideoFrame) => {
+    // The explicit width/height WebGL upload crops a VideoFrame; it does not
+    // resize it. Scale the entire source before uploading to preview textures.
+    uploadContext.drawImage(frame, 0, 0, W, H)
     gl.bindTexture(gl.TEXTURE_2D, tex)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, frame)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, uploadCanvas)
   }
   const bind = (prog: WebGLProgram, name: string, unit: number, tex: WebGLTexture) => {
     gl.activeTexture(gl.TEXTURE0 + unit)
@@ -236,8 +246,9 @@ function runSmear(
 
   for (let i = 1; i < N; i++) {
     upload(texCurr, frames[i])
-    const inWindow = i >= startIdx && i < endIdx
-    if (!inWindow || i === startIdx) {
+    const inWindow = params.frameRange ? frameIsAffected(i, params.frameRange) : i >= startIdx && i < endIdx
+    const previousAffected = params.frameRange ? frameIsAffected(i - 1, params.frameRange) : i - 1 >= startIdx && i - 1 < endIdx
+    if (!inWindow || (!params.frameRange && !previousAffected)) {
       // Outside the moshed window (or at its first frame) → clean source.
       seed(fboB, texCurr)
     } else {
@@ -349,12 +360,50 @@ export async function gpuDatamosh(
   if (!gl) throw new GpuUnsupportedError('no webgl2')
 
   const enc = new Mp4Encoder(W, H, clip.fps)
+  validateFrameInterval(options.frameRange, clip.frames.length)
+  validateMask(options.mask, clip.frames.length)
+  const makeReference = Boolean(options.preview || options.comparison || options.mask || options.frameRange)
+  const referenceEncoder = makeReference ? new Mp4Encoder(W, H, clip.fps) : null
+  const referenceCanvas = referenceEncoder ? new OffscreenCanvas(W, H) : null
+  const referenceContext = referenceCanvas?.getContext('2d')
+  const selected = Boolean(options.mask || options.frameRange)
+  const timeline = selected ? await inspectFrameTimeline(prepared.file) : null
+  if (timeline && timeline.timestamps.length !== clip.frames.length) throw new Error('Decoded flow frames do not match their source timestamps.')
+  const compositeCanvas = selected ? new OffscreenCanvas(W, H) : null
+  const composite = compositeCanvas?.getContext('2d')
+  const effectCanvas = selected ? new OffscreenCanvas(W, H) : null
+  const effectContext = effectCanvas?.getContext('2d')
+  const alphaCanvas = selected ? new OffscreenCanvas(W, H) : null
+  const alphaContext = alphaCanvas?.getContext('2d')
   const total = clip.frames.length
   let done = 0
 
   try {
-    runSmear(gl, W, H, clip.frames, clip.fps, { range: options.range, intensity: options.intensity ?? 0.8 }, (ts) => {
-      const vf = new VideoFrame(canvas, { timestamp: ts, duration: Math.round(1e6 / clip.fps) })
+    runSmear(gl, W, H, clip.frames, clip.fps, { range: options.range, frameRange: options.frameRange, intensity: options.intensity ?? 0.8 }, (ts) => {
+      const input = clip.frames[done]
+      // Feature-on timestamps come from decoded input samples, before effects.
+      const timestamp = timeline ? Math.round(timeline.timestamps[done] * 1e6) : ts
+      const duration = timeline ? Math.round((timeline.timestamps[done + 1] ?? timeline.endTime) * 1e6) - timestamp : Math.round(1e6 / clip.fps)
+      referenceContext?.drawImage(input, 0, 0, W, H)
+      const clean = referenceCanvas ? new VideoFrame(referenceCanvas, { timestamp, duration }) : null
+      if (clean) { referenceEncoder!.encode(clean); clean.close() }
+      if (composite && effectContext && alphaContext && effectCanvas && alphaCanvas) {
+        composite.clearRect(0, 0, W, H)
+        composite.drawImage(input, 0, 0, W, H)
+        if (frameIsAffected(done, options.frameRange)) {
+          const mask = rasterizeMask(options.mask, W, H, done)
+          const rgba = new Uint8ClampedArray(W * H * 4)
+          for (let i = 0; i < mask.length; i++) { rgba[i * 4] = 255; rgba[i * 4 + 1] = 255; rgba[i * 4 + 2] = 255; rgba[i * 4 + 3] = mask[i] }
+          alphaContext.putImageData(new ImageData(rgba, W, H), 0, 0)
+          effectContext.globalCompositeOperation = 'source-over'
+          effectContext.clearRect(0, 0, W, H)
+          effectContext.drawImage(canvas, 0, 0)
+          effectContext.globalCompositeOperation = 'destination-in'
+          effectContext.drawImage(alphaCanvas, 0, 0)
+          composite.drawImage(effectCanvas, 0, 0)
+        }
+      }
+      const vf = new VideoFrame(compositeCanvas ?? canvas, { timestamp, duration })
       enc.encode(vf)
       vf.close()
       done += 1
@@ -366,10 +415,11 @@ export async function gpuDatamosh(
 
   onProgress?.(0.92, 'Encoding')
   let blob = await enc.finish()
+  const reference = referenceEncoder ? await referenceEncoder.finish() : null
   if (options.keepAudio) {
     onProgress?.(0.96, 'Keeping audio')
-    blob = await restoreSourceAudio(ff, blob, file, prepared.hasAudio, options.trim, clip.frames.length / clip.fps)
+    blob = await restoreSourceAudio(ff, blob, file, prepared.hasAudio, options.trim, timeline?.endTime ?? clip.frames.length / clip.fps)
   }
   onProgress?.(1, 'Done')
-  return blob
+  return reference ? attachRenderReference(blob, reference) : blob
 }

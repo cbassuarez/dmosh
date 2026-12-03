@@ -6,6 +6,7 @@ import { describeEffectControl, fromIntensity } from './effectControls'
 export interface Take {
   id: number
   url: string
+  referenceUrl?: string
   recipe: Readonly<MoshOptions>
   sourceName: string
   filename: string
@@ -18,6 +19,10 @@ export function snapshotRecipe(options: MoshOptions): Readonly<MoshOptions> {
     ...options,
     range: options.range ? Object.freeze({ ...options.range }) : undefined,
     trim: options.trim ? Object.freeze({ ...options.trim }) : undefined,
+    frameRange: options.frameRange ? Object.freeze({ ...options.frameRange }) : undefined,
+    mask: options.mask ? Object.freeze(options.mask.kind === 'subject'
+      ? { ...options.mask, frames: Object.freeze([...options.mask.frames]) as unknown as string[], uncertainFrames: options.mask.uncertainFrames ? Object.freeze([...options.mask.uncertainFrames]) as unknown as number[] : undefined, clearedFrames: options.mask.clearedFrames ? Object.freeze([...options.mask.clearedFrames]) as unknown as number[] : undefined }
+      : { ...options.mask, points: Object.freeze(options.mask.points.map(point => Object.freeze({ ...point }))) as unknown as typeof options.mask.points }) : undefined,
   })
 }
 
@@ -36,5 +41,7 @@ export function describeTakeParameters(recipe: Readonly<MoshOptions>): string {
     values.push(`${extra} extra copies per hit`)
   }
   if (recipe.effect !== 'flow') values.push(`codec compression ${resolveCodecCompression(intensity, recipe.compression)}`)
+  if (recipe.mask) values.push(`${recipe.mask.invert ? 'inverted ' : ''}${recipe.mask.kind} mask`)
+  if (recipe.frameRange) values.push(`${recipe.frameRange.invert ? 'outside' : 'frames'} [${recipe.frameRange.in}, ${recipe.frameRange.out})`)
   return values.join(' · ')
 }

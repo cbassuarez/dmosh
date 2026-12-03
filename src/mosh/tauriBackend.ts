@@ -2,6 +2,7 @@ import { invoke, Channel } from '@tauri-apps/api/core'
 import type { MoshBackend } from './backend'
 import type { MoshOptions } from './datamosh'
 import { normalizeCodecCompression } from './codecCompression'
+import { attachComparisonNote, attachRenderReference } from './renderArtifacts'
 
 // Desktop (Tauri) backend: the native Rust engine (dmosh-core) does the heavy
 // work with native ffmpeg — no wasm memory ceiling, multithreaded. Clip bytes go
@@ -22,6 +23,8 @@ function toRustOptions(o: MoshOptions) {
     keepAudio: o.keepAudio ?? false,
     seed: o.seed ?? 0x6d6f7368,
     range: o.range ? [o.range.start, o.range.end] : null,
+    frameRange: o.frameRange ?? null,
+    mask: o.mask ?? null,
     trim: o.effect === 'transition' ? null : o.trim ?? null,
     dropI: o.dropI ?? true,
     dropP: o.dropP ?? false,
@@ -53,13 +56,25 @@ export const tauriBackend: MoshBackend = {
     const inputA = await bytesOf(inputs[0])
     const inputB = inputs[1] ? await bytesOf(inputs[1]) : null
 
+    const comparison = Boolean(opts.preview || opts.comparison)
     const out = await invoke<ArrayBuffer>('mosh', {
       inputA,
       inputB,
       options: toRustOptions(opts),
       preview: opts.preview ?? false,
+      comparison,
       onProgress: channel,
     })
-    return new Blob([out], { type: 'video/mp4' })
+    if (!comparison) return new Blob([out], { type: 'video/mp4' })
+    const bytes = new Uint8Array(out)
+    if (bytes.length < 9 || String.fromCharCode(...bytes.subarray(0, 4)) !== 'DMCP') throw new Error('The desktop app did not return a matched comparison.')
+    const length = new DataView(out).getUint32(4, true)
+    if (length < 1 || length > bytes.length - 8) throw new Error('The desktop comparison is incomplete.')
+    const result = new Blob([bytes.slice(8, 8 + length)], { type: 'video/mp4' })
+    if (length === bytes.length - 8) {
+      if (opts.effect !== 'transition') throw new Error('The desktop comparison is incomplete.')
+      return attachComparisonNote(result, 'Original comparison unavailable for clips with different frame clocks. Preview timing is unchanged.')
+    }
+    return attachRenderReference(result, new Blob([bytes.slice(8 + length)], { type: 'video/mp4' }))
   },
 }

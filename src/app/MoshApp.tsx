@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Download, RotateCcw, Dices, AlertTriangle, X, Github, Info, Heart } from 'lucide-react'
-import { type MoshEffect, type Range } from '../mosh/datamosh'
+import { type MoshEffect } from '../mosh/datamosh'
+import type { EffectMask, FrameInterval } from '../mosh/selection'
+import { inspectSourceTimeline } from '../mosh/sourceFrames'
+import { getRenderReference } from '../mosh/renderArtifacts'
+import FrameRangeControl from './FrameRangeControl'
+import MaskEditor from './MaskEditor'
 import EffectPreview from './EffectPreview'
 import EffectControl from './EffectControl'
 import DetentedSlider from './DetentedSlider'
@@ -17,7 +22,7 @@ import { useDesktopUpdates } from './useDesktopUpdates'
 import UpdateNotice from './UpdateNotice'
 
 type Status = 'idle' | 'working' | 'done' | 'error'
-type View = 'preview' | 'a' | 'b' | 'output' | 'kept' | 'compare'
+type View = 'preview' | 'b' | 'output' | 'kept' | 'compare'
 
 interface EffectDef {
   id: MoshEffect
@@ -84,7 +89,15 @@ export default function MoshApp() {
   const [effectValues, setEffectValues] = useState(() => ({ ...DEFAULT_EFFECT_VALUES }))
   const intensity = toIntensity(effect, effectValues[effect]) ?? 0.7
   const [compression, setCompression] = useState(8)
-  const [range, setRange] = useState<Range>({ start: 0, end: 1 })
+  const [limitFrames, setLimitFrames] = useState(false)
+  const [frameRange, setFrameRange] = useState<FrameInterval>({ in: 0, out: 1 })
+  const [frameCount, setFrameCount] = useState(0)
+  const [frameLoading, setFrameLoading] = useState(false)
+  const [frameError, setFrameError] = useState<string | null>(null)
+  const [mask, setMask] = useState<EffectMask>()
+  const [maskEnabled, setMaskEnabled] = useState(false)
+  const [maskOpen, setMaskOpen] = useState(false)
+  const [previewSeek, setPreviewSeek] = useState<number>()
   const [seed, setSeed] = useState(0x6d6f7368)
   const [keepAudio, setKeepAudio] = useState(true)
   const [dropI, setDropI] = useState(true)
@@ -103,8 +116,6 @@ export default function MoshApp() {
   const [view, setView] = useState<View>('preview')
   const [sourceInfo, setSourceInfo] = useState<MediaInfo | null>(null)
   const [trim, setTrim] = useState<{ start: number; end: number } | null>(null)
-  const sourceVideoRef = useRef<HTMLVideoElement>(null)
-  const sourceSeekRef = useRef<number | null>(null)
   const takeNumber = useRef(0)
   const takeUrls = useRef(new Set<string>())
   const mounted = useRef(true)
@@ -160,10 +171,10 @@ export default function MoshApp() {
   useEffect(() => () => void (urlA && URL.revokeObjectURL(urlA)), [urlA])
   useEffect(() => () => void (urlB && URL.revokeObjectURL(urlB)), [urlB])
   useEffect(() => {
-    const live = new Set([currentTake?.url, keptTake?.url].filter((url): url is string => !!url))
+    const live = new Set([currentTake?.url, keptTake?.url, currentTake?.referenceUrl, keptTake?.referenceUrl].filter((url): url is string => !!url))
     for (const url of takeUrls.current) if (!live.has(url)) URL.revokeObjectURL(url)
     takeUrls.current = live
-  }, [currentTake?.url, keptTake?.url])
+  }, [currentTake?.url, keptTake?.url, currentTake?.referenceUrl, keptTake?.referenceUrl])
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -188,13 +199,27 @@ export default function MoshApp() {
 
   const selectedTrim = !needsTwo && trim && sourceInfo && (trim.start > 0.005 || trim.end < sourceInfo.duration - 0.005)
     ? trim : undefined
+  useEffect(() => {
+    setMask(undefined); setMaskEnabled(false); setFrameCount(0); setFrameError(null)
+  }, [clipA, selectedTrim])
+  useEffect(() => {
+    if (!clipA || needsTwo || !limitFrames) return
+    let cancelled = false
+    setFrameLoading(true); setFrameError(null)
+    void inspectSourceTimeline(clipA, selectedTrim).then(timeline => {
+      if (cancelled) return
+      const count = timeline.timestamps.length
+      setFrameCount(count)
+      setFrameRange(previous => ({ in: 0, out: count, invert: previous.invert }))
+    }).catch((e: unknown) => { if (!cancelled) setFrameError(e instanceof Error ? e.message : 'Could not read frame timestamps.') })
+      .finally(() => { if (!cancelled) setFrameLoading(false) })
+    return () => { cancelled = true; setFrameLoading(false) }
+  }, [clipA, selectedTrim, needsTwo, limitFrames])
+  const activeFrameRange = !needsTwo && limitFrames && frameCount > 0 ? frameRange : undefined
+  const activeMask = !needsTwo && maskEnabled ? mask : undefined
   const seekSource = (seconds: number) => {
-    sourceSeekRef.current = seconds
-    setView('a')
-    requestAnimationFrame(() => {
-      const video = sourceVideoRef.current
-      if (video && video.readyState >= 1) { video.currentTime = seconds; video.pause(); sourceSeekRef.current = null }
-    })
+    setPreviewSeek(seconds)
+    setView('preview')
   }
 
   const toggleDropI = () => setDropI((v) => (v && !dropP ? v : !v))
@@ -213,7 +238,8 @@ export default function MoshApp() {
       setPhase('warming up')
       try {
         const inputs = needsTwo ? [clipA, clipB!] : [clipA]
-        const recipe = snapshotRecipe({ effect, intensity, compression, seed: runSeed, keepAudio, range: needsTwo ? undefined : range, trim: selectedTrim, dropI, dropP, repeat })
+        if (limitFrames && !needsTwo && (!frameCount || frameLoading || frameError)) throw new Error('Wait for source frame timestamps before rendering.')
+        const recipe = snapshotRecipe({ effect, intensity, compression, seed: runSeed, keepAudio, frameRange: activeFrameRange, mask: activeMask, comparison: true, trim: selectedTrim, dropI, dropP, repeat })
         const blob = await processMoshQueued(
           inputs,
           recipe,
@@ -224,7 +250,8 @@ export default function MoshApp() {
         )
         if (!mounted.current) return
         const id = ++takeNumber.current
-        const take: Take = { id, url: URL.createObjectURL(blob), recipe, sourceName: clipA.name, filename: takeFilename(effect, id), info: null, saved: false }
+        const reference = getRenderReference(blob)
+        const take: Take = { id, url: URL.createObjectURL(blob), referenceUrl: reference ? URL.createObjectURL(reference) : undefined, recipe, sourceName: clipA.name, filename: takeFilename(effect, id), info: null, saved: false }
         const previousTake = currentTakeRef.current
         setKeptTake((value) => value ?? previousTake)
         setCurrentTake(take)
@@ -245,7 +272,7 @@ export default function MoshApp() {
         activityRef.current.working = false
       }
     },
-    [clipA, clipB, needsTwo, effect, intensity, compression, keepAudio, range, selectedTrim, dropI, dropP, repeat, updateInstallingNow],
+    [clipA, clipB, needsTwo, effect, intensity, compression, keepAudio, activeFrameRange, activeMask, limitFrames, frameCount, frameLoading, frameError, selectedTrim, dropI, dropP, repeat, updateInstallingNow],
   )
 
   const vary = useCallback(() => {
@@ -314,12 +341,12 @@ export default function MoshApp() {
   const actionsRef = useRef({ mosh: () => {}, save: () => {}, open: () => {}, check: () => {} })
   actionsRef.current = {
     mosh: () => {
-      if (ready && !working) void run(seed)
+      if (ready && !working && !maskOpen) void run(seed)
     },
     save: () => {
-      if (resultUrl && !working) void (isDesktop ? saveResult() : downloadResult())
+      if (resultUrl && !working && !maskOpen) void (isDesktop ? saveResult() : downloadResult())
     },
-    open: openFilePicker,
+    open: () => { if (!maskOpen) openFilePicker() },
     check: updates.check,
   }
 
@@ -329,7 +356,7 @@ export default function MoshApp() {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return
       const k = e.key.toLowerCase()
-      if (startOpen && ['enter', 's', 'o'].includes(k)) {
+      if ((startOpen || maskOpen) && ['enter', 's', 'o'].includes(k)) {
         e.preventDefault()
         return
       }
@@ -346,7 +373,7 @@ export default function MoshApp() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isDesktop, startOpen])
+  }, [isDesktop, startOpen, maskOpen])
 
   // Native menu events (desktop).
   useEffect(() => {
@@ -513,9 +540,21 @@ export default function MoshApp() {
                 </div>
               )}
               {!needsTwo && (
-                <Field label="Effect range" value={range.start <= 0 && range.end >= 1 ? 'whole section' : `${Math.round(range.start * 100)}–${Math.round(range.end * 100)}% of section`}>
-                  <RangeSlider start={range.start} end={range.end} disabled={controlsDisabled} onChange={setRange} />
-                </Field>
+                <div className="space-y-3">
+                  <button type="button" disabled={!clipA || controlsDisabled} onClick={() => setMaskOpen(true)} className="border border-neutral-300 px-2.5 py-1.5 text-sm text-neutral-700 hover:border-neutral-500 disabled:opacity-40">{mask ? 'Edit mask' : 'Mask effect'}</button>
+                  {mask && <div className="space-y-2">
+                    <CheckBoxRow checked={maskEnabled} disabled={controlsDisabled} onClick={() => setMaskEnabled(v => !v)}>Use mask</CheckBoxRow>
+                    <CheckBoxRow checked={Boolean(mask.invert)} disabled={controlsDisabled || !maskEnabled} onClick={() => setMask(current => current ? { ...current, invert: !current.invert } : current)}>Invert mask</CheckBoxRow>
+                  </div>}
+                  <CheckBoxRow checked={limitFrames} disabled={controlsDisabled} onClick={() => setLimitFrames(v => !v)}>Limit effect to frames</CheckBoxRow>
+                  {limitFrames && <>
+                    {frameLoading ? <p role="status" className="text-xs text-neutral-500">Reading source frame timestamps…</p> : frameError ? <p role="alert" className="text-xs text-red-600">{frameError}</p> : frameCount > 0 ? <>
+                      <FrameRangeControl count={frameCount} value={frameRange} disabled={controlsDisabled} onChange={setFrameRange} />
+                      <CheckBoxRow checked={Boolean(frameRange.invert)} disabled={controlsDisabled} onClick={() => setFrameRange(current => ({ ...current, invert: !current.invert }))}>Invert frame range</CheckBoxRow>
+                    </> : <p className="text-xs text-neutral-500">Load a clip to read its frames.</p>}
+                  </>}
+                  {(activeMask || activeFrameRange) && <p className="text-xs leading-relaxed text-neutral-500">Clean background follows source frames: repeats freeze it and reordered frames move it. Audio keeps source timing.</p>}
+                </div>
               )}
               {effect !== 'flow' && (
                 <details className="border-t border-neutral-200 pt-3">
@@ -597,58 +636,29 @@ export default function MoshApp() {
         {/* viewport */}
         <main className="flex min-h-[42dvh] min-w-0 flex-1 flex-col bg-black md:min-h-0">
           <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+            {clipA && urlA && <div className={view === 'preview' ? 'absolute inset-4' : 'hidden'} aria-hidden={view !== 'preview' || undefined}>
+              <EffectPreview key={urlA} clipA={clipA} clipB={clipB} sourceUrl={urlA}
+                effect={effect} intensity={intensity} compression={compression}
+                frameRange={activeFrameRange} mask={activeMask} repeat={repeat}
+                dropI={dropI} dropP={dropP} seed={seed} trim={selectedTrim}
+                aspectRatio={needsTwo ? 16 / 9 : sourceInfo && sourceInfo.height > 0 ? sourceInfo.width / sourceInfo.height : undefined}
+                seekTime={previewSeek} active={view === 'preview'}
+                enabled={!controlsDisabled && !maskOpen && !frameLoading && !(limitFrames && !needsTwo && (!frameCount || frameError))} />
+            </div>}
             {view === 'compare' && currentTake && keptTake && currentTake.id !== keptTake.id ? (
               <TakeComparison key={`${currentTake.id}:${keptTake.id}`} current={currentTake} kept={keptTake} />
             ) : (view === 'output' || view === 'kept') && resultUrl ? (
-              <video key={resultUrl} src={resultUrl} className="max-h-full max-w-full" controls autoPlay loop playsInline />
-            ) : view === 'a' && urlA ? (
-              <video ref={sourceVideoRef} key={urlA} src={urlA} className="max-h-full max-w-full" controls autoPlay loop={!selectedTrim} muted playsInline
-                onLoadedMetadata={(event) => {
-                  const video = event.currentTarget
-                  if (!sourceInfo && Number.isFinite(video.duration)) {
-                    setTrim({ start: 0, end: video.duration })
-                    setSourceInfo({ width: video.videoWidth, height: video.videoHeight, duration: video.duration, fps: null, hasAudio: null })
-                  }
-                  if (sourceSeekRef.current != null) {
-                    video.currentTime = sourceSeekRef.current
-                    video.pause()
-                    sourceSeekRef.current = null
-                  } else if (selectedTrim) video.currentTime = selectedTrim.start
-                }}
-                onTimeUpdate={(event) => {
-                  if (selectedTrim && !event.currentTarget.paused && (event.currentTarget.currentTime >= selectedTrim.end || event.currentTarget.currentTime < selectedTrim.start)) event.currentTarget.currentTime = selectedTrim.start
-                }} />
+              <video key={resultUrl} src={resultUrl} className="h-full w-full object-contain" controls autoPlay loop playsInline />
             ) : view === 'b' && urlB ? (
-              <video key={urlB} src={urlB} className="max-h-full max-w-full" autoPlay loop muted playsInline />
-            ) : clipA && urlA ? (
-              <EffectPreview
-                key={urlA}
-                clipA={clipA}
-                clipB={clipB}
-                sourceUrl={urlA}
-                effect={effect}
-                intensity={intensity}
-                compression={compression}
-                range={range}
-                repeat={repeat}
-                dropI={dropI}
-                dropP={dropP}
-                seed={seed}
-                trim={selectedTrim}
-                enabled={!controlsDisabled}
-              />
-            ) : (
+              <video key={urlB} src={urlB} className="h-full w-full object-contain" autoPlay loop muted playsInline />
+            ) : !clipA ? (
               <div className="text-center text-xs text-neutral-500">
                 <MoshSprite />
                 <div className="mt-4 text-neutral-300">no clip loaded</div>
                 <div className="text-[11px] text-neutral-500">drop a video into the source panel</div>
-                {!isDesktop && (
-                  <button type="button" onClick={() => setStartOpen(true)} className="mt-2 min-h-10 text-[11px] text-neutral-400 underline underline-offset-4 hover:text-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-400">
-                    Getting started
-                  </button>
-                )}
+                {!isDesktop && <button type="button" onClick={() => setStartOpen(true)} className="mt-2 min-h-10 text-[11px] text-neutral-400 underline underline-offset-4 hover:text-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-400">Getting started</button>}
               </div>
-            )}
+            ) : null}
 
             {working && (
               <div className="absolute inset-x-0 bottom-0 bg-black/70 px-4 py-2 backdrop-blur-sm">
@@ -663,7 +673,7 @@ export default function MoshApp() {
             )}
           </div>
 
-          {selectedTake && (
+          {selectedTake && (view === 'output' || view === 'kept' || view === 'compare') && (
             <details className="border-t border-neutral-800 bg-neutral-950 px-4 py-2 font-mono text-xs leading-relaxed text-neutral-400" aria-label="Export details">
               <summary className="cursor-pointer marker:text-neutral-600">
                 <span>take {selectedTake.id} · {EFFECTS.find((item) => item.id === selectedTake.recipe.effect)?.name}</span>
@@ -676,7 +686,6 @@ export default function MoshApp() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-800 bg-neutral-950 px-4 py-2">
             <div className="flex flex-wrap items-center gap-1">
               {clipA && <Tab active={view === 'preview'} onClick={() => setView('preview')}>preview</Tab>}
-              {clipA && <Tab active={view === 'a'} onClick={() => setView('a')}>{needsTwo ? 'source A' : 'source'}</Tab>}
               {clipB && <Tab active={view === 'b'} onClick={() => setView('b')}>source B</Tab>}
               {currentTake && <Tab active={view === 'output'} onClick={() => setView('output')}>current · {currentTake.id}</Tab>}
               {keptTake && <Tab active={view === 'kept'} onClick={() => setView('kept')}>kept · {keptTake.id}</Tab>}
@@ -718,6 +727,7 @@ export default function MoshApp() {
 
       {desktopOpen && <AboutModal version={releaseVersion} onClose={() => setDesktopOpen(false)} />}
       {startOpen && <StartModal onClose={closeStart} />}
+      {maskOpen && clipA && <MaskEditor file={clipA} trim={selectedTrim} value={mask} onChange={value => { setMask(value); setMaskEnabled(Boolean(value)) }} onClose={() => setMaskOpen(false)} />}
     </div>
   )
 }
@@ -791,17 +801,7 @@ function Label({ children }: { children: React.ReactNode }) {
   return <span className="text-[11px] text-neutral-500">{children}</span>
 }
 
-function Field({ label, value, children }: { label: string; value: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <div className="mb-1.5 flex items-baseline justify-between">
-        <Label>{label}</Label>
-        <span className="font-mono text-[11px] tabular-nums text-neutral-700">{value}</span>
-      </div>
-      {children}
-    </div>
-  )
-}
+
 
 function Chip({ active, disabled, onClick, children }: { active: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
@@ -813,6 +813,14 @@ function Chip({ active, disabled, onClick, children }: { active: boolean; disabl
       {children}
     </button>
   )
+}
+
+function CheckBoxRow({ checked, disabled, onClick, children }: { checked: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return <label className={`relative flex cursor-pointer items-center gap-2 text-[12px] text-neutral-700 ${disabled ? 'cursor-default opacity-40' : ''}`}>
+    <input type="checkbox" checked={checked} disabled={disabled} onChange={onClick} className="peer sr-only" />
+    <span aria-hidden="true" className="flex h-3.5 w-3.5 shrink-0 items-center justify-center border peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-neutral-600" style={checked ? { background: 'var(--accent)', borderColor: 'var(--accent)' } : { borderColor: '#d4d4d4' }}>{checked && <span className="h-1.5 w-1.5 bg-white" />}</span>
+    {children}
+  </label>
 }
 
 function CheckRow({ checked, disabled, onClick, children }: { checked: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -876,19 +884,6 @@ function DropRow({ file, label, onFile, onClear, disabled, pickerRef }: { file: 
         </div>}
       </div>
       {fileError && <p role="alert" className="mt-2 text-xs text-red-600">{fileError}</p>}
-    </div>
-  )
-}
-
-function RangeSlider({ start, end, onChange, disabled }: { start: number; end: number; onChange: (r: Range) => void; disabled?: boolean }) {
-  const MIN_GAP = 0.04
-  const pct = (v: number) => Math.round(v * 100)
-  return (
-    <div className="dmosh-dual relative h-5">
-      <div className="pointer-events-none absolute left-0 right-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-neutral-200" />
-      <div className="pointer-events-none absolute top-1/2 h-1 -translate-y-1/2 rounded-full" style={{ left: `${pct(start)}%`, right: `${100 - pct(end)}%`, background: 'var(--accent)' }} />
-      <input type="range" min={0} max={100} value={pct(start)} disabled={disabled} aria-label="Mosh start" onChange={(e) => onChange({ start: Math.min(Number(e.target.value) / 100, end - MIN_GAP), end })} className="dmosh-range" />
-      <input type="range" min={0} max={100} value={pct(end)} disabled={disabled} aria-label="Mosh end" onChange={(e) => onChange({ start, end: Math.max(Number(e.target.value) / 100, start + MIN_GAP) })} className="dmosh-range" />
     </div>
   )
 }

@@ -2,6 +2,8 @@
 //! Mirrors `src/mosh/datamosh.ts` but shells out to a native ffmpeg (no wasm
 //! ceiling, multithreaded, libx264 — we distribute directly, so GPL is fine).
 
+use std::collections::HashMap;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,6 +34,15 @@ pub struct MoshOptions {
     pub seed: u32,
     #[serde(default)]
     pub range: Option<(f32, f32)>,
+    /// Exact input-section frame interval, before any duplication or reordering.
+    #[serde(default)]
+    pub frame_range: Option<FrameInterval>,
+    /// Decoded-image selection; absent preserves the existing codec path.
+    #[serde(default)]
+    pub mask: Option<EffectMask>,
+    /// Also encode a session-only, provenance-aligned clean comparison stream.
+    #[serde(default)]
+    pub comparison: bool,
     /// Source seconds selected before applying the effect. Independent of range.
     #[serde(default)]
     pub trim: Option<Trim>,
@@ -41,6 +52,322 @@ pub struct MoshOptions {
     pub drop_p: bool,
     #[serde(default)]
     pub repeat: Option<u32>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct FrameInterval {
+    #[serde(rename = "in")]
+    pub start: usize,
+    pub out: usize,
+    #[serde(default)]
+    pub invert: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct MaskPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum EffectMask {
+    Rectangle {
+        points: Vec<MaskPoint>,
+        #[serde(default)]
+        invert: bool,
+    },
+    Ellipse {
+        points: Vec<MaskPoint>,
+        #[serde(default)]
+        invert: bool,
+    },
+    Polygon {
+        points: Vec<MaskPoint>,
+        #[serde(default)]
+        invert: bool,
+    },
+    Subject {
+        width: usize,
+        height: usize,
+        frames: Vec<String>,
+        #[serde(default, rename = "uncertainFrames")]
+        uncertain_frames: Vec<usize>,
+        #[serde(default, rename = "clearedFrames")]
+        cleared_frames: Vec<usize>,
+        #[serde(default)]
+        invert: bool,
+    },
+}
+
+fn validate_frame_interval(interval: Option<&FrameInterval>, count: usize) -> Result<(), String> {
+    if let Some(interval) = interval {
+        if interval.start >= interval.out || interval.out > count {
+            return Err(format!(
+                "choose effect frames within 0–{count}; Out must follow In"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_mask(mask: Option<&EffectMask>, count: usize) -> Result<(), String> {
+    let Some(mask) = mask else { return Ok(()) };
+    let points = match mask {
+        EffectMask::Subject {
+            width,
+            height,
+            frames,
+            ..
+        } => {
+            if *width == 0
+                || *height == 0
+                || width
+                    .checked_mul(*height)
+                    .is_none_or(|size| size > 1024 * 1024)
+                || frames.len() != count
+            {
+                return Err(
+                    "the subject mask does not match this source section; track it again".into(),
+                );
+            }
+            return Ok(());
+        }
+        EffectMask::Rectangle { points, .. } | EffectMask::Ellipse { points, .. } => {
+            if points.len() != 2 {
+                return Err("draw two corners for the mask".into());
+            }
+            points
+        }
+        EffectMask::Polygon { points, .. } => {
+            if !points.is_empty() && points.len() < 3 {
+                return Err("a polygon needs at least three points".into());
+            }
+            points
+        }
+    };
+    if points.iter().any(|p| {
+        !p.x.is_finite()
+            || !p.y.is_finite()
+            || !(0.0..=1.0).contains(&p.x)
+            || !(0.0..=1.0).contains(&p.y)
+    }) {
+        return Err("mask points must be inside the source image".into());
+    }
+    Ok(())
+}
+
+fn decode_mask_frame(encoded: &str, expected: usize) -> Result<Vec<u8>, String> {
+    let mut result = Vec::with_capacity(expected);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    let mut padding = 0usize;
+    let mut symbols = 0usize;
+    for byte in encoded.bytes().filter(|b| !b.is_ascii_whitespace()) {
+        if byte == b'=' {
+            padding += 1;
+            if padding > 2 {
+                return Err("a tracked mask frame has invalid base64 padding".into());
+            }
+            continue;
+        }
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return Err("a tracked mask frame is damaged; track the subject again".into()),
+        };
+        if padding > 0 {
+            return Err("a tracked mask frame is damaged; track the subject again".into());
+        }
+        symbols += 1;
+        buffer = (buffer << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            result.push((buffer >> bits) as u8);
+            if result.len() > expected {
+                return Err("a tracked mask frame has the wrong size".into());
+            }
+        }
+    }
+    if result.len() != expected
+        || bits == 6
+        || (padding > 0 && (symbols + padding) % 4 != 0)
+        || (bits > 0 && buffer & ((1 << bits) - 1) != 0)
+    {
+        return Err("a tracked mask frame is missing or damaged; track the subject again".into());
+    }
+    Ok(result)
+}
+
+fn in_polygon(x: f64, y: f64, points: &[MaskPoint]) -> bool {
+    let mut inside = false;
+    let Some(mut previous) = points.last() else {
+        return false;
+    };
+    for point in points {
+        if (point.y > y) != (previous.y > y)
+            && x < (previous.x - point.x) * (y - point.y) / (previous.y - point.y) + point.x
+        {
+            inside = !inside;
+        }
+        previous = point;
+    }
+    inside
+}
+
+fn rasterize_mask(
+    mask: Option<&EffectMask>,
+    width: usize,
+    height: usize,
+    frame: usize,
+) -> Result<Vec<u8>, String> {
+    let Some(mask) = mask else {
+        return Ok(vec![255; width * height]);
+    };
+    if let EffectMask::Subject {
+        uncertain_frames,
+        cleared_frames,
+        ..
+    } = mask
+    {
+        // A failed track/manual clear is a full clean-frame override, including
+        // when the ordinary subject mask is inverted.
+        if uncertain_frames.contains(&frame) || cleared_frames.contains(&frame) {
+            return Ok(vec![0; width * height]);
+        }
+    }
+    let invert = match mask {
+        EffectMask::Rectangle { invert, .. }
+        | EffectMask::Ellipse { invert, .. }
+        | EffectMask::Polygon { invert, .. }
+        | EffectMask::Subject { invert, .. } => *invert,
+    };
+    let subject = if let EffectMask::Subject {
+        width,
+        height,
+        frames,
+        ..
+    } = mask
+    {
+        Some(decode_mask_frame(
+            frames.get(frame).ok_or("a tracked mask frame is missing")?,
+            width * height,
+        )?)
+    } else {
+        None
+    };
+    let mut pixels = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let u = (x as f64 + 0.5) / width as f64;
+            let v = (y as f64 + 0.5) / height as f64;
+            let alpha = match mask {
+                EffectMask::Subject { width, height, .. } => {
+                    let sx = ((u * *width as f64).floor() as usize).min(width - 1);
+                    let sy = ((v * *height as f64).floor() as usize).min(height - 1);
+                    subject.as_ref().unwrap()[sy * width + sx]
+                }
+                EffectMask::Polygon { points, .. } => {
+                    if in_polygon(u, v, points) {
+                        255
+                    } else {
+                        0
+                    }
+                }
+                EffectMask::Rectangle { points, .. } | EffectMask::Ellipse { points, .. } => {
+                    let left = points[0].x.min(points[1].x);
+                    let right = points[0].x.max(points[1].x);
+                    let top = points[0].y.min(points[1].y);
+                    let bottom = points[0].y.max(points[1].y);
+                    let inside = if matches!(mask, EffectMask::Rectangle { .. }) {
+                        u >= left && u < right && v >= top && v < bottom
+                    } else {
+                        right > left
+                            && bottom > top
+                            && ((u - (left + right) / 2.0) / ((right - left) / 2.0)).powi(2)
+                                + ((v - (top + bottom) / 2.0) / ((bottom - top) / 2.0)).powi(2)
+                                <= 1.0
+                    };
+                    if inside {
+                        255
+                    } else {
+                        0
+                    }
+                }
+            };
+            pixels[y * width + x] = if invert { 255 - alpha } else { alpha };
+        }
+    }
+    Ok(pixels)
+}
+
+fn transform_frame_runs(chunks: &[Chunk], opts: &MoshOptions) -> Vec<Chunk> {
+    let Some(interval) = &opts.frame_range else {
+        return apply_windowed(
+            |run| apply_single(&opts.effect, run, opts),
+            chunks,
+            opts.range,
+        );
+    };
+    let before = &chunks[..interval.start];
+    let selected = &chunks[interval.start..interval.out];
+    let after = &chunks[interval.out..];
+    let mut out = if interval.invert && !before.is_empty() {
+        apply_single(&opts.effect, before, opts)
+    } else {
+        before.to_vec()
+    };
+    out.extend(if interval.invert {
+        selected.to_vec()
+    } else {
+        apply_single(&opts.effect, selected, opts)
+    });
+    out.extend(if interval.invert && !after.is_empty() {
+        apply_single(&opts.effect, after, opts)
+    } else {
+        after.to_vec()
+    });
+    out
+}
+
+fn frame_is_affected(index: usize, count: usize, opts: &MoshOptions) -> bool {
+    if let Some(interval) = &opts.frame_range {
+        let inside = index >= interval.start && index < interval.out;
+        return if interval.invert { !inside } else { inside };
+    }
+    match opts.range {
+        Some((start, end)) => {
+            index >= ((start * count as f32).round() as usize).min(count)
+                && index < ((end * count as f32).round() as usize).min(count)
+        }
+        None => true,
+    }
+}
+
+fn output_origins(original: &[Chunk], output: &[Chunk]) -> Result<Vec<usize>, String> {
+    let mut identities = HashMap::new();
+    for (index, chunk) in original.iter().enumerate() {
+        if chunk.data.is_empty()
+            || identities
+                .insert(chunk.data.as_ptr() as usize, index)
+                .is_some()
+        {
+            return Err("source frames do not have unique provenance".into());
+        }
+    }
+    output
+        .iter()
+        .map(|chunk| {
+            identities
+                .get(&(chunk.data.as_ptr() as usize))
+                .copied()
+                .ok_or_else(|| "an output frame has no source provenance".into())
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -208,6 +535,263 @@ fn transcode_to_chunks(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AviLayout {
+    width: usize,
+    height: usize,
+    rate: u32,
+    scale: u32,
+}
+
+fn avi_layout(head: &[u8]) -> Result<AviLayout, String> {
+    let mut dimensions = None;
+    let mut cadence = None;
+    let mut offset = 12usize;
+    while offset + 12 <= head.len() {
+        let id = &head[offset..offset + 4];
+        let size = u32::from_le_bytes(head[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        if id == b"LIST" {
+            offset += 12;
+            continue;
+        }
+        if offset + 8 + size > head.len() {
+            return Err("incomplete AVI timing header".into());
+        }
+        let data = &head[offset + 8..offset + 8 + size];
+        let number = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        if id == b"avih" && size >= 40 {
+            dimensions = Some((number(32) as usize, number(36) as usize));
+        }
+        if id == b"strh" && size >= 32 && &data[..4] == b"vids" {
+            cadence = Some((number(24), number(20)));
+        }
+        offset += 8 + size + (size & 1);
+    }
+    match (dimensions, cadence) {
+        (Some((width, height)), Some((rate, scale)))
+            if width > 0 && height > 0 && rate > 0 && scale > 0 =>
+        {
+            Ok(AviLayout {
+                width,
+                height,
+                rate,
+                scale,
+            })
+        }
+        _ => Err("the prepared video has no usable dimensions or frame cadence".into()),
+    }
+}
+
+fn transcode_clean(
+    input: &Path,
+    output: &Path,
+    vfilter: &str,
+    trim: Option<Trim>,
+) -> Result<crate::avi::ParsedAvi, String> {
+    let description = video_description(input)?;
+    let hdr = description.contains("arib-std-b67") || description.contains("smpte2084");
+    let filter = if hdr {
+        format!("{vfilter},{HDR_TO_SDR_FILTER}")
+    } else {
+        vfilter.to_owned()
+    };
+    let mut args = section_input_args(input, trim);
+    args.extend([
+        "-map".into(),
+        "0:v:0".into(),
+        "-an".into(),
+        "-vf".into(),
+        filter,
+        "-c:v".into(),
+        "ffv1".into(),
+        "-g".into(),
+        "1".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        output.to_string_lossy().into_owned(),
+    ]);
+    ff(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    parse_avi(&std::fs::read(output).map_err(|error| error.to_string())?)
+}
+
+struct SelectionInputs {
+    clean: PathBuf,
+    alpha: PathBuf,
+    layout: AviLayout,
+    count: usize,
+}
+
+fn prepare_selection(
+    source: &Path,
+    dir: &Path,
+    original: &crate::avi::ParsedAvi,
+    output: &[Chunk],
+    opts: &MoshOptions,
+    trim: Option<Trim>,
+) -> Result<SelectionInputs, String> {
+    let layout = avi_layout(&original.head)?;
+    let clean = transcode_clean(
+        source,
+        &dir.join("clean-source.avi"),
+        &fit_filter(opts.max_dimension),
+        trim,
+    )?;
+    let clean_layout = avi_layout(&clean.head)?;
+    if clean.chunks.len() != original.chunks.len()
+        || clean_layout.width != layout.width
+        || clean_layout.height != layout.height
+        || u64::from(clean_layout.rate) * u64::from(layout.scale)
+            != u64::from(layout.rate) * u64::from(clean_layout.scale)
+    {
+        return Err(
+            "clean and moshed source frames have different counts, dimensions or cadence".into(),
+        );
+    }
+    let origins = output_origins(&original.chunks, output)?;
+    let clean_path = dir.join("clean-output.avi");
+    let clean_chunks: Vec<_> = origins
+        .iter()
+        .map(|&index| clean.chunks[index].clone())
+        .collect();
+    std::fs::write(&clean_path, write_avi(&clean.head, &clean_chunks))
+        .map_err(|error| error.to_string())?;
+    let alpha_path = dir.join("selection-mask.raw");
+    if opts.frame_range.is_some() || opts.mask.is_some() {
+        let mut alpha =
+            BufWriter::new(std::fs::File::create(&alpha_path).map_err(|error| error.to_string())?);
+        for index in &origins {
+            let pixels = if frame_is_affected(*index, original.chunks.len(), opts) {
+                rasterize_mask(opts.mask.as_ref(), layout.width, layout.height, *index)?
+            } else {
+                vec![0; layout.width * layout.height]
+            };
+            alpha
+                .write_all(&pixels)
+                .map_err(|error| error.to_string())?;
+        }
+        alpha.flush().map_err(|error| error.to_string())?;
+    }
+    Ok(SelectionInputs {
+        clean: clean_path,
+        alpha: alpha_path,
+        layout,
+        count: origins.len(),
+    })
+}
+
+fn encode_transition_reference(
+    inputs: &[PathBuf],
+    dir: &Path,
+    a: &crate::avi::ParsedAvi,
+    b: &crate::avi::ParsedAvi,
+    output: &[Chunk],
+    filter: &str,
+    bt709: bool,
+) -> Result<(), String> {
+    let cadence_a = avi_layout(&a.head)?;
+    let cadence_b = avi_layout(&b.head)?;
+    if u64::from(cadence_a.rate) * u64::from(cadence_b.scale)
+        != u64::from(cadence_b.rate) * u64::from(cadence_a.scale)
+    {
+        // Legacy mixed-cadence MPEG-4 joins can drop decoded B frames. Preserve
+        // the existing effect bytes, rather than inventing a mismatched wipe.
+        return Ok(());
+    }
+    let clean_a = transcode_clean(&inputs[0], &dir.join("clean-a.avi"), filter, None)?;
+    let clean_b = transcode_clean(&inputs[1], &dir.join("clean-b.avi"), filter, None)?;
+    for (original, clean) in [(a, &clean_a), (b, &clean_b)] {
+        let expected = avi_layout(&original.head)?;
+        let actual = avi_layout(&clean.head)?;
+        if original.chunks.len() != clean.chunks.len()
+            || expected.width != actual.width
+            || expected.height != actual.height
+            || u64::from(expected.rate) * u64::from(actual.scale)
+                != u64::from(actual.rate) * u64::from(expected.scale)
+        {
+            return Err("a transition source has unmatched clean frames or cadence".into());
+        }
+    }
+    let mut originals = a.chunks.clone();
+    originals.extend(b.chunks.iter().cloned());
+    let origins = output_origins(&originals, output)?;
+    let mut clean_frames = clean_a.chunks;
+    clean_frames.extend(clean_b.chunks);
+    let mapped: Vec<_> = origins
+        .into_iter()
+        .map(|index| clean_frames[index].clone())
+        .collect();
+    let clean = dir.join("clean-transition.avi");
+    // Existing transitions write every retained B frame at A's AVI cadence.
+    // The reference deliberately follows that same output timeline.
+    std::fs::write(&clean, write_avi(&clean_a.head, &mapped)).map_err(|error| error.to_string())?;
+    encode_to_mp4(
+        &clean,
+        &dir.join("clean-reference.mp4"),
+        false,
+        &inputs[0],
+        None,
+        bt709,
+    )
+}
+
+fn encode_selection_to_mp4(
+    avi: &Path,
+    out: &Path,
+    selection: &SelectionInputs,
+    keep_audio: bool,
+    source: &Path,
+    trim: Option<Trim>,
+    bt709: bool,
+) -> Result<(), String> {
+    let video = if keep_audio {
+        avi.with_extension("selected.mp4")
+    } else {
+        out.to_path_buf()
+    };
+    let color: Vec<String> = if bt709 {
+        BT709_ARGS.iter().map(|arg| (*arg).to_owned()).collect()
+    } else {
+        Vec::new()
+    };
+    let mut args = color.clone();
+    args.extend(["-i".into(), selection.clean.to_string_lossy().into_owned()]);
+    args.extend(color.clone());
+    args.extend(["-i".into(), avi.to_string_lossy().into_owned(),
+        "-f".into(), "rawvideo".into(), "-pixel_format".into(), "gray".into(),
+        "-video_size".into(), format!("{}x{}", selection.layout.width, selection.layout.height),
+        "-framerate".into(), format!("{}/{}", selection.layout.rate, selection.layout.scale),
+        "-i".into(), selection.alpha.to_string_lossy().into_owned(),
+        "-filter_complex".into(), "[0:v]format=yuv420p[clean];[1:v]format=yuv420p[mosh];[2:v]split=3[my][mu][mv];[mu]scale=iw/2:ih/2:flags=neighbor[cu];[mv]scale=iw/2:ih/2:flags=neighbor[cv];[my][cu][cv]mergeplanes=0x001020:format=yuv420p[alpha];[clean][mosh][alpha]maskedmerge=planes=7[selected]".into(),
+        "-map".into(), "[selected]".into(), "-frames:v".into(), selection.count.to_string(),
+        "-c:v".into(), "libx264".into(), "-crf".into(), "20".into(), "-preset".into(), "veryfast".into(),
+        "-pix_fmt".into(), "yuv420p".into(), "-movflags".into(), "+faststart".into(), "-an".into()]);
+    args.extend(color);
+    args.push(video.to_string_lossy().into_owned());
+    ff(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    if keep_audio {
+        let mut audio = vec!["-i".into(), video.to_string_lossy().into_owned()];
+        audio.extend(section_input_args(source, trim));
+        audio.extend([
+            "-map".into(),
+            "0:v:0".into(),
+            "-map".into(),
+            "1:a:0?".into(),
+            "-c:v".into(),
+            "copy".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-af".into(),
+            "apad".into(),
+            "-shortest".into(),
+            "-movflags".into(),
+            "+faststart".into(),
+            out.to_string_lossy().into_owned(),
+        ]);
+        ff(&audio.iter().map(String::as_str).collect::<Vec<_>>())?;
+    }
+    Ok(())
+}
+
 fn section_input_args(input: &Path, trim: Option<Trim>) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(trim) = trim {
@@ -356,6 +940,9 @@ pub fn mosh(
     if opts.effect == "transition" && trim.is_some() {
         return Err("source section selection is available for single-clip effects".into());
     }
+    if opts.effect == "transition" && (opts.frame_range.is_some() || opts.mask.is_some()) {
+        return Err("frame intervals and masks are available for single-clip effects".into());
+    }
 
     let dir = unique_workdir()?;
     let out = dir.join("out.mp4");
@@ -378,10 +965,8 @@ pub fn mosh(
         progress(0.4, "transcoding clip B");
         let b = transcode_to_chunks(&inputs[1], &dir.join("b.avi"), &vf, gop, qscale, None)?;
         progress(0.8, "moshing");
-        let moshed = write_avi(
-            &a.parsed.head,
-            &transition(&a.parsed.chunks, &b.parsed.chunks, targets, opts.intensity),
-        );
+        let output_chunks = transition(&a.parsed.chunks, &b.parsed.chunks, targets, opts.intensity);
+        let moshed = write_avi(&a.parsed.head, &output_chunks);
         let m = dir.join("m.avi");
         std::fs::write(&m, &moshed).map_err(|e| e.to_string())?;
         progress(0.85, "encoding");
@@ -393,6 +978,17 @@ pub fn mosh(
             None,
             a.bt709 && b.bt709,
         )?;
+        if opts.comparison {
+            encode_transition_reference(
+                inputs,
+                &dir,
+                &a.parsed,
+                &b.parsed,
+                &output_chunks,
+                &vf,
+                a.bt709 && b.bt709,
+            )?;
+        }
         progress(1.0, "done");
         return Ok(out);
     }
@@ -406,17 +1002,46 @@ pub fn mosh(
         qscale,
         trim,
     )?;
+    validate_frame_interval(opts.frame_range.as_ref(), parsed.parsed.chunks.len())?;
+    validate_mask(opts.mask.as_ref(), parsed.parsed.chunks.len())?;
     progress(0.55, "moshing");
-    let moshed_chunks = apply_windowed(
-        |cs| apply_single(&opts.effect, cs, opts),
-        &parsed.parsed.chunks,
-        opts.range,
-    );
+    let moshed_chunks = transform_frame_runs(&parsed.parsed.chunks, opts);
     let moshed = write_avi(&parsed.parsed.head, &moshed_chunks);
     let m = dir.join("m.avi");
     std::fs::write(&m, &moshed).map_err(|e| e.to_string())?;
     progress(0.6, "encoding");
-    encode_to_mp4(&m, &out, opts.keep_audio, &inputs[0], trim, parsed.bt709)?;
+    if opts.frame_range.is_some() || opts.mask.is_some() || opts.comparison {
+        progress(0.6, "preparing clean selection");
+        let selection =
+            prepare_selection(&inputs[0], &dir, &parsed.parsed, &moshed_chunks, opts, trim)?;
+        progress(0.75, "compositing selection");
+        if opts.frame_range.is_some() || opts.mask.is_some() {
+            encode_selection_to_mp4(
+                &m,
+                &out,
+                &selection,
+                opts.keep_audio,
+                &inputs[0],
+                trim,
+                parsed.bt709,
+            )?;
+        } else {
+            // Asking for comparison must not alter the actual effect encode.
+            encode_to_mp4(&m, &out, opts.keep_audio, &inputs[0], trim, parsed.bt709)?;
+        }
+        if opts.comparison {
+            encode_to_mp4(
+                &selection.clean,
+                &dir.join("clean-reference.mp4"),
+                false,
+                &inputs[0],
+                trim,
+                parsed.bt709,
+            )?;
+        }
+    } else {
+        encode_to_mp4(&m, &out, opts.keep_audio, &inputs[0], trim, parsed.bt709)?;
+    }
     progress(1.0, "done");
     Ok(out)
 }
@@ -463,11 +1088,561 @@ mod tests {
             keep_audio,
             seed: default_seed(),
             range: Some((0.4, 0.6)),
+            frame_range: None,
+            mask: None,
+            comparison: false,
             trim: None,
             drop_i: true,
             drop_p: false,
             repeat: None,
         }
+    }
+
+    fn labelled_frames(count: usize) -> Vec<Chunk> {
+        (0..count)
+            .map(|index| Chunk {
+                id: *b"00dc",
+                // Deliberately equal P-frame payloads: provenance must use identity,
+                // not content equality when mapping duplicates and permutations.
+                data: std::rc::Rc::from(vec![0, 0, 1, 0xb6, if index == 0 { 0 } else { 0x40 }]),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn exact_and_inverted_intervals_use_pre_effect_frame_indices() {
+        let frames = labelled_frames(8);
+        let mut opts = options("bloom", false);
+        opts.frame_range = Some(FrameInterval {
+            start: 2,
+            out: 5,
+            invert: false,
+        });
+        validate_frame_interval(opts.frame_range.as_ref(), frames.len()).unwrap();
+        let selected = transform_frame_runs(&frames, &opts);
+        assert_eq!(
+            output_origins(&frames, &selected).unwrap(),
+            vec![0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 6, 7]
+        );
+        opts.frame_range.as_mut().unwrap().invert = true;
+        let inverted = output_origins(&frames, &transform_frame_runs(&frames, &opts)).unwrap();
+        assert_eq!(
+            inverted,
+            vec![0, 1, 1, 1, 1, 2, 3, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7]
+        );
+        assert!(!frame_is_affected(2, 8, &opts));
+        assert!(frame_is_affected(5, 8, &opts));
+        opts.frame_range = Some(FrameInterval {
+            start: 2,
+            out: 5,
+            invert: false,
+        });
+        opts.effect = "reverse".into();
+        assert_eq!(
+            output_origins(&frames, &transform_frame_runs(&frames, &opts)).unwrap(),
+            vec![0, 1, 2, 4, 3, 5, 6, 7]
+        );
+    }
+
+    #[test]
+    fn selection_validation_rejects_bad_bounds_geometry_and_subject_frames() {
+        for (start, out) in [(0, 0), (3, 2), (0, 9)] {
+            assert!(validate_frame_interval(
+                Some(&FrameInterval {
+                    start,
+                    out,
+                    invert: false
+                }),
+                8
+            )
+            .is_err());
+        }
+        let invalid = EffectMask::Rectangle {
+            points: vec![
+                MaskPoint {
+                    x: f64::NAN,
+                    y: 0.0,
+                },
+                MaskPoint { x: 1.0, y: 1.0 },
+            ],
+            invert: false,
+        };
+        assert!(validate_mask(Some(&invalid), 8).is_err());
+        let invalid = EffectMask::Subject {
+            width: 2,
+            height: 1,
+            frames: vec!["AP8=".into()],
+            uncertain_frames: Vec::new(),
+            cleared_frames: Vec::new(),
+            invert: false,
+        };
+        assert!(validate_mask(Some(&invalid), 8).is_err());
+        assert!(decode_mask_frame("AP8=", 3).is_err());
+        assert!(decode_mask_frame("!!!!", 2).is_err());
+    }
+
+    #[test]
+    fn source_coordinate_masks_and_inversions_match_pixel_centres() {
+        let corners = || vec![MaskPoint { x: 0.0, y: 0.0 }, MaskPoint { x: 0.5, y: 1.0 }];
+        let rectangle = EffectMask::Rectangle {
+            points: corners(),
+            invert: false,
+        };
+        let inverse = EffectMask::Rectangle {
+            points: corners(),
+            invert: true,
+        };
+        assert_eq!(
+            rasterize_mask(Some(&rectangle), 4, 2, 0).unwrap(),
+            vec![255, 255, 0, 0, 255, 255, 0, 0]
+        );
+        assert_eq!(
+            rasterize_mask(Some(&inverse), 4, 2, 0).unwrap(),
+            vec![0, 0, 255, 255, 0, 0, 255, 255]
+        );
+        let polygon = EffectMask::Polygon {
+            points: vec![
+                MaskPoint { x: 0.0, y: 0.0 },
+                MaskPoint { x: 0.5, y: 0.0 },
+                MaskPoint { x: 0.5, y: 1.0 },
+                MaskPoint { x: 0.0, y: 1.0 },
+            ],
+            invert: false,
+        };
+        assert_eq!(
+            rasterize_mask(Some(&polygon), 4, 2, 0).unwrap(),
+            rasterize_mask(Some(&rectangle), 4, 2, 0).unwrap()
+        );
+        let ellipse = EffectMask::Ellipse {
+            points: vec![MaskPoint { x: 0.0, y: 0.0 }, MaskPoint { x: 1.0, y: 1.0 }],
+            invert: false,
+        };
+        assert_eq!(
+            rasterize_mask(Some(&ellipse), 4, 4, 0).unwrap(),
+            vec![0, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 0]
+        );
+        let subject = EffectMask::Subject {
+            width: 2,
+            height: 1,
+            frames: vec!["AP8=".into(), "/wA=".into()],
+            uncertain_frames: Vec::new(),
+            cleared_frames: Vec::new(),
+            invert: false,
+        };
+        assert_eq!(
+            rasterize_mask(Some(&subject), 4, 2, 0).unwrap(),
+            vec![0, 0, 255, 255, 0, 0, 255, 255]
+        );
+        assert_eq!(
+            rasterize_mask(Some(&subject), 4, 2, 1).unwrap(),
+            vec![255, 255, 0, 0, 255, 255, 0, 0]
+        );
+        let empty = EffectMask::Polygon {
+            points: Vec::new(),
+            invert: false,
+        };
+        assert!(rasterize_mask(Some(&empty), 4, 2, 0)
+            .unwrap()
+            .iter()
+            .all(|value| *value == 0));
+    }
+
+    #[test]
+    fn uncertain_and_manually_cleared_subject_frames_stay_clean_when_inverted() {
+        let mask = EffectMask::Subject {
+            width: 1,
+            height: 1,
+            frames: vec!["AA==".into(); 3],
+            uncertain_frames: vec![0],
+            cleared_frames: vec![1],
+            invert: true,
+        };
+        assert_eq!(rasterize_mask(Some(&mask), 4, 2, 0).unwrap(), vec![0; 8]);
+        assert_eq!(rasterize_mask(Some(&mask), 4, 2, 1).unwrap(), vec![0; 8]);
+        assert_eq!(
+            rasterize_mask(Some(&mask), 4, 2, 2).unwrap(),
+            vec![255; 8],
+            "a genuinely absent subject still inverts normally"
+        );
+    }
+
+    fn rgb_frames(path: &Path, width: usize, height: usize) -> Vec<Vec<u8>> {
+        let decoded = Command::new(ffmpeg_bin())
+            .args([
+                "-v",
+                "error",
+                "-i",
+                &path.to_string_lossy(),
+                "-map",
+                "0:v:0",
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            decoded.status.success(),
+            "{}",
+            String::from_utf8_lossy(&decoded.stderr)
+        );
+        assert_eq!(decoded.stdout.len() % (width * height * 3), 0);
+        decoded
+            .stdout
+            .chunks(width * height * 3)
+            .map(<[u8]>::to_vec)
+            .collect()
+    }
+
+    fn moving_fixture(dir: &Path) -> PathBuf {
+        let input = dir.join("selected-source.mp4");
+        ff(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x90:rate=24:duration=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "12",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            &input.to_string_lossy(),
+        ])
+        .unwrap();
+        input
+    }
+
+    #[test]
+    fn decoded_temporal_gate_cleans_prefix_and_tail_after_repeats() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let input = moving_fixture(&dir.0);
+        let source = rgb_frames(&input, 160, 90);
+        let mut opts = options("bloom", true);
+        opts.range = None;
+        opts.frame_range = Some(FrameInterval {
+            start: 8,
+            out: 16,
+            invert: false,
+        });
+        opts.comparison = true;
+        let out = mosh(&[input], &opts, &|_, _| {}).unwrap();
+        let result = rgb_frames(&out, 160, 90);
+        assert_eq!(
+            result.len(),
+            48,
+            "eight input P-frames gain three copies each"
+        );
+        let reference = rgb_frames(&out.with_file_name("clean-reference.mp4"), 160, 90);
+        assert_eq!(reference.len(), result.len());
+        for index in 0..8 {
+            let difference = mean_pixel_difference(&source[index], &result[index]);
+            assert!(difference < 4.0, "clean prefix frame{index}: {difference}");
+        }
+        for index in 16..24 {
+            let difference = mean_pixel_difference(&source[index], &result[index + 24]);
+            assert!(
+                difference < 4.0,
+                "clean tail frame{index} after shifted Out: {difference}"
+            );
+        }
+        let strongest = (8..40)
+            .map(|index| mean_pixel_difference(&reference[index], &result[index]))
+            .fold(0.0, f64::max);
+        assert!(
+            strongest > 4.0,
+            "the selected interval must actually glitch: {strongest}"
+        );
+        let description = Command::new(ffmpeg_bin())
+            .args(["-hide_banner", "-i", &out.to_string_lossy()])
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&description.stderr).contains("Audio:"));
+        remove_result(&out);
+    }
+
+    #[test]
+    fn decoded_empty_mask_preserves_reversed_source_provenance_at_actual_cadence() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let input = moving_fixture(&dir.0);
+        let source = rgb_frames(&input, 160, 90);
+        let mut opts = options("reverse", false);
+        opts.range = None;
+        opts.mask = Some(EffectMask::Polygon {
+            points: Vec::new(),
+            invert: false,
+        });
+        opts.comparison = true;
+        let out = mosh(&[input], &opts, &|_, _| {}).unwrap();
+        let result = rgb_frames(&out, 160, 90);
+        assert_eq!(result.len(), 24);
+        assert_eq!(
+            frame_hashes(&out).1,
+            frame_hashes(&out.with_file_name("clean-reference.mp4")).1,
+            "an empty mask must match the identically encoded clean reference"
+        );
+        let origins = std::iter::once(0).chain((1..24).rev());
+        for (index, origin) in origins.enumerate() {
+            let difference = mean_pixel_difference(&source[origin], &result[index]);
+            assert!(
+                difference < 3.0,
+                "reordered clean frame{index} from{origin}: {difference}"
+            );
+        }
+        let (timing, _) = frame_hashes(&out);
+        assert!(timing.contains("#tb 0: 1/24"), "{timing}");
+        remove_result(&out);
+    }
+
+    fn region_difference(a: &[u8], b: &[u8], left: usize, right: usize) -> f64 {
+        let mut total = 0usize;
+        for y in 0..90 {
+            for x in left..right {
+                for channel in 0..3 {
+                    let index = (y * 160 + x) * 3 + channel;
+                    total += a[index].abs_diff(b[index]) as usize;
+                }
+            }
+        }
+        total as f64 / ((right - left) * 90 * 3) as f64
+    }
+
+    #[test]
+    fn decoded_spatial_and_subject_masks_preserve_the_unselected_pixels() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let input = moving_fixture(&dir.0);
+        let masks = [
+            EffectMask::Rectangle {
+                points: vec![MaskPoint { x: 0.0, y: 0.0 }, MaskPoint { x: 0.5, y: 1.0 }],
+                invert: false,
+            },
+            EffectMask::Rectangle {
+                points: vec![MaskPoint { x: 0.0, y: 0.0 }, MaskPoint { x: 0.5, y: 1.0 }],
+                invert: true,
+            },
+            EffectMask::Subject {
+                width: 2,
+                height: 1,
+                frames: (0..24)
+                    .map(|index| {
+                        if index % 2 == 0 {
+                            "/wA=".into()
+                        } else {
+                            "AP8=".into()
+                        }
+                    })
+                    .collect(),
+                uncertain_frames: Vec::new(),
+                cleared_frames: Vec::new(),
+                invert: false,
+            },
+        ];
+        for (case, mask) in masks.into_iter().enumerate() {
+            let mut opts = options("bloom", false);
+            opts.range = None;
+            opts.mask = Some(mask);
+            opts.comparison = true;
+            let out = mosh(&[input.clone()], &opts, &|_, _| {}).unwrap();
+            let effect = rgb_frames(&out, 160, 90);
+            let clean = rgb_frames(&out.with_file_name("clean-reference.mp4"), 160, 90);
+            assert_eq!(effect.len(), 93);
+            assert_eq!(effect.len(), clean.len());
+            let mut strongest = 0.0f64;
+            for index in 0..effect.len() {
+                let origin = if index == 0 { 0 } else { 1 + (index - 1) / 4 };
+                let left_selected = if case == 2 {
+                    origin % 2 == 0
+                } else {
+                    case == 0
+                };
+                // Stay one chroma/codec block away from the hard mask edge.
+                let (selected, untouched) = if left_selected {
+                    ((0, 64), (96, 160))
+                } else {
+                    ((96, 160), (0, 64))
+                };
+                let outside =
+                    region_difference(&effect[index], &clean[index], untouched.0, untouched.1);
+                assert!(
+                    outside < 4.0,
+                    "case{case} frame{index} source{origin}: unselected region changed by{outside}"
+                );
+                strongest = strongest.max(region_difference(
+                    &effect[index],
+                    &clean[index],
+                    selected.0,
+                    selected.1,
+                ));
+            }
+            assert!(
+                strongest > 5.0,
+                "case{case}: the selected region did not visibly glitch: {strongest}"
+            );
+            remove_result(&out);
+        }
+    }
+
+    #[test]
+    fn requesting_a_reference_preserves_effect_pixels_and_fractional_cadence() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let input = dir.0.join("fractional.mp4");
+        ff(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x90:rate=30000/1001:duration=0.4",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            &input.to_string_lossy(),
+        ])
+        .unwrap();
+        let mut opts = options("shuffle", false);
+        opts.range = None;
+        let plain = mosh(&[input.clone()], &opts, &|_, _| {}).unwrap();
+        opts.comparison = true;
+        let paired = mosh(&[input], &opts, &|_, _| {}).unwrap();
+        let reference = paired.with_file_name("clean-reference.mp4");
+        let (timing, frames) = frame_hashes(&paired);
+        let (reference_timing, reference_frames) = frame_hashes(&reference);
+        assert_eq!(
+            frames,
+            frame_hashes(&plain).1,
+            "comparison must not change the effect encode"
+        );
+        assert_eq!(frames.len(), reference_frames.len());
+        assert!(timing.contains("#tb 0: 1001/30000"), "{timing}");
+        assert!(
+            reference_timing.contains("#tb 0: 1001/30000"),
+            "{reference_timing}"
+        );
+        remove_result(&plain);
+        remove_result(&paired);
+    }
+
+    #[test]
+    fn transition_reference_switches_to_b_and_uses_the_existing_a_cadence() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let a = dir.0.join("red-a.mp4");
+        let b = dir.0.join("blue-b.mp4");
+        for (path, source) in [
+            (&a, "color=red:size=160x90:rate=24:duration=0.5"),
+            (&b, "color=blue:size=120x120:rate=24:duration=0.5"),
+        ] {
+            ff(&[
+                "-f",
+                "lavfi",
+                "-i",
+                source,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                &path.to_string_lossy(),
+            ])
+            .unwrap();
+        }
+        let mut opts = options("transition", false);
+        opts.intensity = 0.0;
+        opts.comparison = true;
+        let out = mosh(&[a, b], &opts, &|_, _| {}).unwrap();
+        let reference = out.with_file_name("clean-reference.mp4");
+        let frames = rgb_frames(&reference, 160, 90);
+        assert_eq!(
+            frames.len(),
+            23,
+            "A retains12 frames and B loses its first keyframe from12"
+        );
+        assert_eq!(frame_hashes(&out).1.len(), frames.len());
+        for (index, frame) in frames.iter().enumerate() {
+            let centre = (45 * 160 + 80) * 3;
+            if index < 12 {
+                assert!(
+                    frame[centre] > 200 && frame[centre + 2] < 30,
+                    "reference frame{index} should show sourceA"
+                );
+            } else {
+                assert!(
+                    frame[centre + 2] > 200 && frame[centre] < 30,
+                    "reference frame{index} must show sourceB after the cut"
+                );
+                assert!(
+                    frame[(45 * 160 + 10) * 3 + 2] < 30,
+                    "square sourceB must retain normalized letterboxing"
+                );
+            }
+        }
+        assert!(
+            frame_hashes(&reference).0.contains("#tb 0: 1/24"),
+            "B must follow the existing transition's A cadence"
+        );
+        remove_result(&out);
+    }
+
+    #[test]
+    fn mixed_cadence_transition_preserves_effect_and_declines_a_false_reference() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let a = moving_fixture(&dir.0);
+        let b = dir.0.join("slower-b.mp4");
+        ff(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=blue:size=120x120:rate=12:duration=0.5",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            &b.to_string_lossy(),
+        ])
+        .unwrap();
+        let mut opts = options("transition", false);
+        let plain = mosh(&[a.clone(), b.clone()], &opts, &|_, _| {}).unwrap();
+        opts.comparison = true;
+        let paired = mosh(&[a, b], &opts, &|_, _| {}).unwrap();
+        assert!(!paired.with_file_name("clean-reference.mp4").exists());
+        assert_eq!(
+            frame_hashes(&plain),
+            frame_hashes(&paired),
+            "comparison must not repair or alter legacy transition cadence"
+        );
+        remove_result(&plain);
+        remove_result(&paired);
     }
 
     #[test]

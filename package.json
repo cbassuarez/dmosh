@@ -1,7 +1,7 @@
 {
   "name": "dmosh",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "copy-ffmpeg-core": "node scripts/copy-ffmpeg-core.mjs",
@@ -37,6 +37,7 @@
     "lucide-react": "^0.555.0",
     "mp4-muxer": "^5.2.2",
     "mp4box": "^0.5.4",
+    "onnxruntime-web": "1.30.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-router-dom": "^7.10.0"

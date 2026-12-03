@@ -3,6 +3,9 @@ import { getFFmpeg } from './ffmpeg'
 import { resolveCodecCompression } from './codecCompression'
 import { BT709_ARGS, execChecked, fitVideoFilter, prepareMoshSource, restoreSourceAudio, validateTrim, type ClipTrim } from './mediaPreparation'
 import { parseAvi, writeAvi, type AviChunk } from './avi'
+import { transformFrameRuns, validateMask, type EffectMask, type FrameInterval } from './selection'
+import { aviVideoLayout, COMPOSITE_FILES, prepareSelectionComposite, prepareTransitionReference, type CompositeInputs } from './selectionComposite'
+import { attachComparisonNote, attachRenderReference } from './renderArtifacts'
 import {
   bloom,
   bloomBurst,
@@ -43,6 +46,10 @@ export interface MoshOptions {
   seed?: number
   /** Mosh only this fractional window of the clip (single-clip effects). */
   range?: Range
+  /** Optional exact [In, Out) interval of selected input frames. */
+  frameRange?: FrameInterval
+  /** One source-coordinate spatial mask; composited into actual output pixels. */
+  mask?: EffectMask
   /** Strip I-frames (bloom/transition). Defaults true. */
   dropI?: boolean
   /** Strip P-frames (bloom/transition). Defaults false. */
@@ -53,6 +60,8 @@ export interface MoshOptions {
   trim?: ClipTrim
   /** Automatic preview; desktop previews must not consume a trial render. */
   preview?: boolean
+  /** Session-only matched clean reference for the comparison viewer. */
+  comparison?: boolean
 }
 
 export type MoshProgress = (ratio: number, phase: string) => void
@@ -148,6 +157,7 @@ async function encodeToMp4(
   aviBytes: Uint8Array,
   color: 'bt709' | null,
   onProgress?: (ratio: number) => void,
+  composite?: CompositeInputs,
 ): Promise<Blob> {
   await ff.writeFile('m.avi', aviBytes)
   const videoName = 'out.mp4'
@@ -159,12 +169,16 @@ async function encodeToMp4(
       // convert them again. Restore known input metadata before decoding AVI.
       ...(color ? BT709_ARGS : []),
       '-i', 'm.avi',
+      ...(composite?.inputArgs ?? []),
+      ...(composite?.filter ? ['-filter_complex', composite.filter, '-map', '[v]'] : []),
       '-c:v', 'libx264',
       '-preset', 'veryfast', // fast bake — preset doesn't affect the mosh look
       '-crf', '20',
       '-pix_fmt', 'yuv420p',
       '-movflags', '+faststart',
       '-an',
+      ...(composite?.filter ? ['-shortest'] : []),
+      ...(composite?.filter ? ['-frames:v', String(composite.frameCount)] : []),
       ...(color ? BT709_ARGS : []),
       videoName,
     ],
@@ -230,6 +244,8 @@ export async function datamosh(
   const qscale = qscaleFor(intensity, options.compression)
   if (!inputs[0]) throw new Error('Load a video before rendering.')
   const trim = options.effect === 'transition' ? undefined : validateTrim(options.trim)
+  if (options.effect === 'transition' && (options.mask || options.frameRange)) throw new Error('Mask and effect frames apply to one clip. Choose a single-clip effect.')
+  validateMask(options.mask)
   const ff = await getFFmpeg()
 
   try {
@@ -252,18 +268,28 @@ export async function datamosh(
 
     onProgress?.(0.8, 'Moshing')
     // The removal-window control sets the affected leading portion of clip B.
-    const moshed = writeAvi(a.head, transition(a.chunks, b.chunks, targets, intensity))
+    const output = transition(a.chunks, b.chunks, targets, intensity)
+    const moshed = writeAvi(a.head, output)
+    const color = preparedA.color === 'bt709' && preparedB.color === 'bt709' ? 'bt709' as const : null
+    const wantComparison = Boolean(options.preview || options.comparison)
+    const clockA = wantComparison ? aviVideoLayout(a.head).rate.split('/').map(Number) : [1, 1]
+    const clockB = wantComparison ? aviVideoLayout(b.head).rate.split('/').map(Number) : [1, 1]
+    const sameClock = clockA[0] * clockB[1] === clockB[0] * clockA[1]
+    const reference = (options.preview || options.comparison) && sameClock ? await prepareTransitionReference(ff, [
+      { file: preparedA.file, chunks: a.chunks }, { file: preparedB.file, chunks: b.chunks },
+    ], output, nf, color) : undefined
 
     onProgress?.(0.82, 'Encoding')
     let blob = await encodeToMp4(
       ff,
       moshed,
-      preparedA.color === 'bt709' && preparedB.color === 'bt709' ? 'bt709' : null,
+      color,
       (r) => onProgress?.(0.82 + r * 0.18, keepAudio ? 'Encoding + audio' : 'Encoding'),
     )
     if (keepAudio) blob = await restoreSourceAudio(ff, blob, inputs[0], preparedA.hasAudio)
     onProgress?.(1, 'Done')
-    return blob
+    return reference ? attachRenderReference(blob, reference) : !sameClock && (options.preview || options.comparison)
+      ? attachComparisonNote(blob, 'Original comparison unavailable for clips with different frame clocks. Preview timing is unchanged.') : blob
   }
 
   const prepared = await prepareMoshSource(ff, inputs[0], maxDim, trim, (r, p) => onProgress?.(r * 0.35, p))
@@ -280,14 +306,14 @@ export async function datamosh(
   )
 
   onProgress?.(0.55, 'Moshing')
-  const moshed = writeAvi(
-    head,
-    applyWindowed(
-      (cs) => applySingle(options.effect, cs, { intensity, seed, repeat: options.repeat }),
-      chunks,
-      options.range,
-    ),
-  )
+  const transform = (cs: AviChunk[]) => applySingle(options.effect, cs, { intensity, seed, repeat: options.repeat })
+  const output = options.frameRange
+    ? transformFrameRuns(chunks, options.frameRange, transform)
+    : applyWindowed(transform, chunks, options.range)
+  const moshed = writeAvi(head, output)
+  const composite = options.mask || options.frameRange || options.preview || options.comparison
+    ? await prepareSelectionComposite(ff, prepared.file, chunks, output, head, maxDim, prepared.color, options.mask, options.frameRange)
+    : undefined
 
   onProgress?.(0.6, 'Encoding')
   let blob = await encodeToMp4(
@@ -295,14 +321,15 @@ export async function datamosh(
     moshed,
     prepared.color,
     (r) => onProgress?.(0.6 + r * 0.35, 'Encoding'),
+    composite,
   )
   if (keepAudio) {
     onProgress?.(0.98, 'Keeping audio')
     blob = await restoreSourceAudio(ff, blob, inputs[0], prepared.hasAudio, trim)
   }
   onProgress?.(1, 'Done')
-  return blob
+  return composite ? attachRenderReference(blob, composite.reference) : blob
   } finally {
-    await cleanup(ff, ['a.in', 'a.avi', 'b.in', 'b.avi', 'in.src', 'work.avi', 'm.avi', 'out.mp4'])
+    await cleanup(ff, ['a.in', 'a.avi', 'b.in', 'b.avi', 'in.src', 'work.avi', 'm.avi', 'out.mp4', ...COMPOSITE_FILES])
   }
 }

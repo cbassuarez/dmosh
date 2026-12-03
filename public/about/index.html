@@ -103,11 +103,11 @@
       <ol>
         <li>Download the <a href="/examples/flower-source.mp4?v=shuffle35" download>source clip</a> and add it in <strong>Source</strong> in the <a href="/">editor</a>. Leave <strong>Section</strong> at <strong>whole clip</strong>.</li>
         <li>Select <strong>P-frame shuffle</strong> and set <strong>Shuffle group size</strong> to <strong>6 frames</strong>.</li>
-        <li>Open <strong>Codec compression</strong> and set it to <strong>6</strong>. Leave <strong>Effect range</strong> at <strong>whole section</strong> and <strong>Keep audio</strong> off.</li>
+        <li>Open <strong>Codec compression</strong> and set it to <strong>6</strong>. Leave <strong>Keep audio</strong> off, and leave the optional mask and <strong>Limit effect to frames</strong> disabled for this example.</li>
         <li>Review the preview, press <strong>Mosh</strong>, then play or download the result. Takes stay in this tab; download them to keep them.</li>
       </ol>
       <p><a href="/examples/flower-result.mp4?v=shuffle35" download>Download the rendered example</a>.</p>
-      <p><strong>Section</strong> chooses the footage to process, using <strong>In</strong> and <strong>Out</strong>. <strong>Effect range</strong> chooses where the effect applies within that section.</p>
+      <p><strong>Section</strong> chooses source footage with <strong>In</strong> and <strong>Out</strong> in seconds. Optional <strong>Limit effect to frames</strong> uses an inclusive In and exclusive Out on the selected section's input frames; <strong>Invert frame range</strong> selects outside them. Masks and frame limits start off. With a selection, clean background follows repeated or reordered source frames; audio keeps source timing.</p>
       <p>For a transition, select I-frame removal and load clips A and B. Keep audio includes sound from the source; transitions use audio from clip A.</p>
 
       <h2 id="effects">Effects</h2>

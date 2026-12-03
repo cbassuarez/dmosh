@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MoshEffect, MoshOptions, Range } from '../mosh/datamosh'
 import { processMoshQueued } from '../mosh/processQueue'
+import { getComparisonNote, getRenderReference } from '../mosh/renderArtifacts'
+import type { EffectMask, FrameInterval } from '../mosh/selection'
+import PreviewComparison, { type PreviewPair } from './PreviewComparison'
 
 const PREVIEW_MAX_DIMENSION = 360
 const PREVIEW_DEBOUNCE_MS = 450
@@ -12,9 +15,14 @@ interface Props {
   effect: MoshEffect
   intensity: number
   compression?: number
-  range: Range
+  range?: Range
+  frameRange?: FrameInterval
+  mask?: EffectMask
   trim?: { start: number; end: number }
   enabled?: boolean
+  active?: boolean
+  aspectRatio?: number
+  seekTime?: number
   repeat: number
   dropI: boolean
   dropP: boolean
@@ -29,19 +37,26 @@ interface PreviewJob {
 
 interface PreviewState {
   status: 'idle' | 'working' | 'done' | 'error'
-  key: string | null
-  url: string | null
   progress: number
   phase: string
   error: string | null
 }
 
 const fileIds = new WeakMap<File, number>()
+const maskIds = new WeakMap<EffectMask, number>()
 let nextFileId = 0
+let nextMaskId = 0
 function fileKey(file: File | null | undefined): number | null {
   if (!file) return null
   if (!fileIds.has(file)) fileIds.set(file, ++nextFileId)
   return fileIds.get(file)!
+}
+
+function maskKey(mask: EffectMask | undefined) {
+  if (!mask) return undefined
+  if (!maskIds.has(mask)) maskIds.set(mask, ++nextMaskId)
+  // Mask edits replace the immutable object; never serialize tracked pixels.
+  return { identity: maskIds.get(mask)!, invert: Boolean(mask.invert) }
 }
 
 export default function EffectPreview({
@@ -52,56 +67,80 @@ export default function EffectPreview({
   intensity,
   compression,
   range,
+  frameRange,
+  mask,
   trim,
   enabled = true,
+  active = true,
+  aspectRatio,
+  seekTime,
   repeat,
   dropI,
   dropP,
   seed,
 }: Props) {
   const [preview, setPreview] = useState<PreviewState>({
-    status: 'idle', key: null, url: null, progress: 0, phase: '', error: null,
+    status: 'idle', progress: 0, phase: '', error: null,
   })
   const [retry, setRetry] = useState(0)
-  const completedRef = useRef<{ key: string; url: string } | null>(null)
+  const [completed, setCompleted] = useState<PreviewPair | null>(null)
+  const [pending, setPending] = useState<PreviewPair | null>(null)
+  const completedRef = useRef<PreviewPair | null>(null)
+  const pendingRef = useRef<PreviewPair | null>(null)
+  const ownedUrls = useRef(new Set<string>())
   const failedRef = useRef<{ key: string; retry: number; error: string } | null>(null)
-  const sourceRef = useRef<HTMLVideoElement>(null)
+  const shouldRun = enabled && active
+  const currentAspectRatio = useRef(aspectRatio)
+  currentAspectRatio.current = aspectRatio
 
   const job = useMemo<PreviewJob | null>(() => {
     if (effect === 'transition' && !clipB) return null
     const options: MoshOptions = {
       effect, intensity, compression, seed, maxDimension: PREVIEW_MAX_DIMENSION,
       keepAudio: false, preview: true,
-      range: effect === 'transition' ? undefined : range,
-      trim: effect === 'transition' ? undefined : trim,
+      range: effect === 'transition' || !range ? undefined : { ...range },
+      frameRange: effect === 'transition' || !frameRange ? undefined : { ...frameRange },
+      mask,
+      trim: effect === 'transition' || !trim ? undefined : { ...trim },
       dropI, dropP, repeat,
     }
     return {
-      key: JSON.stringify({ a: fileKey(clipA), b: fileKey(clipB), ...options }),
+      key: JSON.stringify({ a: fileKey(clipA), b: fileKey(clipB), ...options, mask: maskKey(options.mask) }),
       inputs: effect === 'transition' ? [clipA, clipB!] : [clipA],
       options,
     }
-  }, [clipA, clipB, compression, dropI, dropP, effect, intensity, range, repeat, seed, trim])
+  }, [clipA, clipB, compression, dropI, dropP, effect, intensity, range, frameRange, mask, repeat, seed, trim])
+  const currentJob = useRef(job)
+  currentJob.current = job
 
   useEffect(() => () => {
-    if (completedRef.current) URL.revokeObjectURL(completedRef.current.url)
+    for (const url of ownedUrls.current) URL.revokeObjectURL(url)
+    ownedUrls.current.clear()
   }, [])
 
+  // Revoke only after React has detached the previous pair's media elements.
   useEffect(() => {
-    if (!enabled) {
+    const live = new Set([completed?.referenceUrl, completed?.resultUrl, pending?.referenceUrl, pending?.resultUrl])
+    for (const url of ownedUrls.current) {
+      if (!live.has(url)) { URL.revokeObjectURL(url); ownedUrls.current.delete(url) }
+    }
+  }, [completed, pending])
+
+  useEffect(() => {
+    pendingRef.current = null
+    setPending(null)
+    if (!shouldRun) {
       setPreview((current) => current.status === 'working'
         ? { ...current, status: 'idle', progress: 0, phase: '' }
         : current)
       return
     }
     if (!job) {
-      if (completedRef.current) URL.revokeObjectURL(completedRef.current.url)
-      completedRef.current = null
-      setPreview({ status: 'idle', key: null, url: null, progress: 0, phase: '', error: null })
+      setPreview({ status: 'idle', progress: 0, phase: '', error: null })
       return
     }
-    if (completedRef.current?.key === job.key) {
-      setPreview({ status: 'done', ...completedRef.current, progress: 1, phase: '', error: null })
+    if (completedRef.current?.key === job.key && failedRef.current?.key !== job.key) {
+      setPreview({ status: 'done', progress: 1, phase: '', error: null })
       return
     }
     if (failedRef.current?.key === job.key && failedRef.current.retry === retry) {
@@ -120,11 +159,22 @@ export default function EffectPreview({
         }
       }, controller.signal).then((blob) => {
         if (controller.signal.aborted) return
-        const url = URL.createObjectURL(blob)
-        if (completedRef.current) URL.revokeObjectURL(completedRef.current.url)
-        completedRef.current = { key: job.key, url }
-        failedRef.current = null
-        setPreview({ status: 'done', key: job.key, url, progress: 1, phase: '', error: null })
+        const reference = getRenderReference(blob)
+        const comparisonNote = getComparisonNote(blob) ?? (!reference && job.options.effect === 'transition' ? 'Original comparison unavailable for this transition.' : undefined)
+        const resultUrl = URL.createObjectURL(blob)
+        const referenceUrl = comparisonNote ? '' : URL.createObjectURL(reference ?? job.inputs[0])
+        ownedUrls.current.add(resultUrl)
+        if (referenceUrl) ownedUrls.current.add(referenceUrl)
+        const candidate: PreviewPair = {
+          key: job.key, resultUrl, referenceUrl, matchedReference: Boolean(reference),
+          referenceTrim: !reference && job.options.trim ? { ...job.options.trim } : undefined,
+          aspectRatio: currentAspectRatio.current,
+          sourceStart: job.options.trim?.start ?? 0,
+          comparisonNote,
+        }
+        pendingRef.current = candidate
+        setPending(candidate)
+        setPreview({ status: 'working', progress: 1, phase: 'loading preview', error: null })
       }).catch((error: unknown) => {
         if (controller.signal.aborted) return
         const message = error instanceof Error ? error.message : 'Preview render failed'
@@ -140,37 +190,42 @@ export default function EffectPreview({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [job, enabled, retry])
+  }, [job, shouldRun, retry])
 
-  const hasCurrentPreview = Boolean(job && preview.key === job.key && preview.url)
-  const keepSourceInSection = () => {
-    const video = sourceRef.current
-    if (!video || !trim || effect === 'transition') return
-    if (video.currentTime < trim.start || video.currentTime >= trim.end) video.currentTime = trim.start
+  const accept = (key: string) => {
+    const candidate = pendingRef.current
+    if (!candidate || candidate.key !== key || currentJob.current?.key !== key) return
+    completedRef.current = candidate
+    pendingRef.current = null
+    failedRef.current = null
+    setCompleted(candidate)
+    setPending(null)
+    setPreview({ status: 'done', progress: 1, phase: '', error: null })
   }
-
+  const failMedia = (key: string, message: string) => {
+    const candidateFailed = pendingRef.current?.key === key
+    if (!candidateFailed && (completedRef.current?.key !== key || currentJob.current?.key !== key)) return
+    failedRef.current = { key, retry, error: message }
+    if (candidateFailed) { pendingRef.current = null; setPending(null) }
+    setPreview({ status: 'error', progress: 0, phase: '', error: message })
+  }
+  const sourcePair: PreviewPair = { key: `source:${fileKey(clipA)}`, referenceUrl: sourceUrl, referenceTrim: trim, sourceStart: trim?.start ?? 0, aspectRatio, referenceLabel: effect === 'transition' ? 'Original A' : undefined }
+  const shown = completed ?? sourcePair
+  const updating = shouldRun && preview.status === 'working'
+  const failure = shouldRun && preview.status === 'error'
+  const note = !job && shouldRun ? `Load clip B for preview.${completed ? ' Showing previous result.' : ''}`
+    : updating ? `${completed ? 'Updating preview · showing previous result' : 'Preparing preview'} · ${preview.phase} ${Math.round(preview.progress * 100)}%`
+    : completed?.comparisonNote ? completed.comparisonNote
+    : completed && !completed.matchedReference ? 'Equal elapsed time. Original holds its last frame.' : ''
   return (
-    <div className="relative flex h-full w-full items-center justify-center">
-      {hasCurrentPreview ? (
-        <video key={preview.url!} src={preview.url!} className="max-h-full max-w-full object-contain" autoPlay loop muted playsInline />
-      ) : (
-        <video ref={sourceRef} key={sourceUrl} src={sourceUrl} className="max-h-full max-w-full object-contain" autoPlay loop muted playsInline onLoadedMetadata={keepSourceInSection} onTimeUpdate={keepSourceInSection} />
-      )}
-
-      {enabled && !job && effect === 'transition' && (
-        <span className="absolute left-0 top-0 bg-black/70 px-2 py-1 font-mono text-[11px] text-white/70">load clip B for preview</span>
-      )}
-      {enabled && preview.status === 'working' && (
-        <span role="status" className="absolute left-0 top-0 bg-black/70 px-2 py-1 font-mono text-[11px] text-white/70">
-          {preview.phase || 'working'} {Math.round(preview.progress * 100)}%
-        </span>
-      )}
-      {enabled && preview.status === 'error' && (
-        <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between gap-3 bg-black/80 px-3 py-2 text-[12px] text-white/80">
-          <span role="alert">{preview.error}</span>
-          <button type="button" onClick={() => setRetry((value) => value + 1)} className="shrink-0 border border-neutral-600 px-2 py-1 hover:border-neutral-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">Retry preview</button>
-        </div>
-      )}
+    <div className="effect-preview">
+      <PreviewComparison pair={shown} pendingPair={pending} active={active}
+        seekTime={seekTime === undefined ? undefined : Math.max(0, seekTime - (shown.sourceStart ?? shown.referenceTrim?.start ?? 0))}
+        onReady={accept} onError={failMedia} />
+      <div className="effect-preview-status">
+        <span title={failure ? preview.error ?? undefined : undefined} role={failure ? 'alert' : updating || (!job && shouldRun) ? 'status' : undefined}>{failure ? `${preview.error}${completed ? ' · showing previous result' : ''}` : note}</span>
+        {failure && <button type="button" onClick={() => setRetry((value) => value + 1)}>Retry preview</button>}
+      </div>
     </div>
   )
 }

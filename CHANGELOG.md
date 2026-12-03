@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.3.0 - 2026-12-03
+
+- Compare the original and processed video with a draggable divider and shared
+  playback. Keep the viewer size stable and retain the last preview while a
+  replacement renders and decodes.
+- Mask an effect with one editable rectangle, ellipse or polygon, or track a
+  selected subject locally with SAM 2.1 on supported WebGPU browsers.
+- Review tracked masks frame by frame, flag uncertain tracking and leave selected
+  frames clean. Model downloads are cached; video stays on the device.
+- Optionally restrict an effect to exact section-frame In/Out boundaries, with an
+  inclusive In and exclusive Out. Invert the mask and frame interval separately.
+- Composite masks and clean frames into actual browser and native exports, with
+  matched comparison references that follow repeated and reordered source frames.
+- Preserve color, duration and audio policy. Fix cropped GPU previews and use
+  actual source timestamps for selected GPU exports.
+- Document model size, performance, memory limits and decoded-output verification.
+
 ## v0.2.3 - 2026-12-03
 
 - Fix argument forwarding in the cross-platform release workflow. The v0.2.2

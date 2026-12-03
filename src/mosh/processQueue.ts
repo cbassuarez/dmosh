@@ -2,11 +2,9 @@ import { activeBackend } from './backend'
 import type { MoshOptions, MoshProgress } from './datamosh'
 
 interface Job {
-  inputs: File[]
-  options: MoshOptions
-  onProgress?: MoshProgress
+  run: () => Promise<unknown>
   signal?: AbortSignal
-  resolve: (blob: Blob) => void
+  resolve: (result: unknown) => void
   reject: (error: unknown) => void
   unsubscribe: () => void
 }
@@ -30,9 +28,7 @@ function drain(): void {
   void (async () => {
     try {
       if (job.signal?.aborted) throw abortError()
-      const blob = await activeBackend.process(job.inputs, job.options, (ratio, phase) => {
-        if (!job.signal?.aborted) job.onProgress?.(ratio, phase)
-      }, job.signal)
+      const blob = await job.run()
       if (job.signal?.aborted) throw abortError()
       job.resolve(blob)
     } catch (error) {
@@ -51,10 +47,17 @@ export function processMoshQueued(
   onProgress?: MoshProgress,
   signal?: AbortSignal,
 ): Promise<Blob> {
+  return queueMediaTask(() => activeBackend.process(inputs, options, (ratio, phase) => {
+    if (!signal?.aborted) onProgress?.(ratio, phase)
+  }, signal), signal)
+}
+
+/** Serialize source inspection/tracking extraction with previews and exports. */
+export function queueMediaTask<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) return Promise.reject(abortError())
 
-  return new Promise<Blob>((resolve, reject) => {
-    const job: Job = { inputs, options, onProgress, signal, resolve, reject, unsubscribe: () => {} }
+  return new Promise<T>((resolve, reject) => {
+    const job: Job = { run, signal, resolve: result => resolve(result as T), reject, unsubscribe: () => {} }
     const abort = () => {
       const index = pending.indexOf(job)
       if (index !== -1) pending.splice(index, 1)

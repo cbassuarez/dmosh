@@ -1,0 +1,130 @@
+import type { FFmpeg } from '@ffmpeg/ffmpeg'
+import { parseAvi, writeAvi, type AviChunk } from './avi'
+import { BT709_ARGS, execChecked, fitVideoFilter } from './mediaPreparation'
+import { frameIsAffected, rasterizeMask, validateMask, type EffectMask, type FrameInterval } from './selection'
+
+/** Read the actual stream clock, rather than assuming 24/30fps. */
+export function aviVideoLayout(head: Uint8Array): { width: number; height: number; rate: string } {
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength)
+  let width = 0, height = 0, rate = ''
+  for (let i = 0; i + 40 < head.length; i++) {
+    const tag = String.fromCharCode(...head.subarray(i, i + 4))
+    if (tag === 'strh' && String.fromCharCode(...head.subarray(i + 8, i + 12)) === 'vids') {
+      const scale = view.getUint32(i + 28, true), numerator = view.getUint32(i + 32, true)
+      if (scale && numerator) rate = `${numerator}/${scale}`
+    }
+    if (tag === 'strf' && view.getUint32(i + 8, true) >= 40) {
+      width = Math.abs(view.getInt32(i + 12, true)); height = Math.abs(view.getInt32(i + 16, true))
+    }
+  }
+  if (!rate || !width || !height) throw new Error('Could not establish the prepared video frame clock.')
+  return { width, height, rate }
+}
+
+export function outputGate(origins: number[], interval?: FrameInterval): string {
+  if (!interval) return '1'
+  const spans: string[] = []
+  for (let start = 0; start < origins.length;) {
+    if (!frameIsAffected(origins[start], interval)) { start++; continue }
+    let end = start + 1
+    while (end < origins.length && frameIsAffected(origins[end], interval)) end++
+    spans.push(`between(n,${start},${end - 1})`)
+    start = end
+  }
+  return spans.join('+') || '0'
+}
+
+export interface CompositeInputs {
+  reference: Blob
+  frameCount: number
+  inputArgs: string[]
+  filter: string | undefined
+}
+
+/**
+ * Each output picture's clean background follows that picture's INPUT origin.
+ * Duplicates freeze it, reorder moves it, and removed frames omit it. FFV1's
+ * independent lossless pictures can be rearranged without decoder dependencies.
+ */
+export async function prepareSelectionComposite(
+  ff: FFmpeg, prepared: File, input: AviChunk[], output: AviChunk[], head: Uint8Array,
+  maxDimension: number, color: 'bt709' | null, mask?: EffectMask, interval?: FrameInterval,
+): Promise<CompositeInputs> {
+  const layout = aviVideoLayout(head)
+  const byIdentity = new Map(input.map((frame, index) => [frame, index]))
+  const origins = output.map(frame => {
+    const origin = byIdentity.get(frame)
+    if (origin === undefined) throw new Error('An effect produced a frame without a source timestamp.')
+    return origin
+  })
+  validateMask(mask, input.length)
+  await ff.writeFile('clean-source.mp4', new Uint8Array(await prepared.arrayBuffer()))
+  await execChecked(ff, ['-i', 'clean-source.mp4', '-an', '-vf', fitVideoFilter(maxDimension), '-c:v', 'ffv1', '-level', '1', '-g', '1', 'clean-input.avi'])
+  const clean = parseAvi(await ff.readFile('clean-input.avi') as Uint8Array)
+  const cleanLayout = aviVideoLayout(clean.head)
+  const [rate, scale] = layout.rate.split('/').map(Number)
+  const [cleanRate, cleanScale] = cleanLayout.rate.split('/').map(Number)
+  if (clean.chunks.length !== input.length || cleanLayout.width !== layout.width || cleanLayout.height !== layout.height || rate * cleanScale !== cleanRate * scale) throw new Error('Clean and effect frames do not share the same input timeline.')
+  await ff.writeFile('clean-mapped.avi', writeAvi(clean.head, origins.map(index => clean.chunks[index])))
+  await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
+  const reference = new Blob([(await ff.readFile('clean-reference.mp4') as Uint8Array).slice()], { type: 'video/mp4' })
+  if (!mask && !interval) return { reference, frameCount: output.length, inputArgs: [], filter: undefined }
+
+  let maskArgs: string[]
+  if (mask?.kind === 'subject') {
+    // Encode masks once before repetitions/reordering, avoiding an expanded raw
+    // N×duration multiplier in WASM memory. Every FFV1 frame is independent.
+    const frameBytes = mask.width * mask.height
+    if (frameBytes * input.length > 128 * 1024 * 1024) throw new Error('This tracked section is too long for browser memory. Choose a shorter Section.')
+    const raw = new Uint8Array(frameBytes * input.length)
+    input.forEach((_, index) => raw.set(rasterizeMask(mask, mask.width, mask.height, index), index * frameBytes))
+    await ff.writeFile('selection-mask.raw', raw)
+    await execChecked(ff, ['-f', 'rawvideo', '-pixel_format', 'gray', '-video_size', `${mask.width}x${mask.height}`, '-framerate', layout.rate, '-i', 'selection-mask.raw', '-c:v', 'ffv1', '-g', '1', 'selection-masks.avi'])
+    const masks = parseAvi(await ff.readFile('selection-masks.avi') as Uint8Array)
+    if (masks.chunks.length !== input.length) throw new Error('Tracked masks do not match the input frames.')
+    await ff.writeFile('selection-mapped.avi', writeAvi(masks.head, origins.map(index => masks.chunks[index])))
+    maskArgs = ['-i', 'selection-mapped.avi']
+  } else {
+    const header = new TextEncoder().encode(`P5\n${layout.width} ${layout.height}\n255\n`)
+    const gray = rasterizeMask(mask, layout.width, layout.height, 0)
+    const pgm = new Uint8Array(header.length + gray.length)
+    pgm.set(header); pgm.set(gray, header.length)
+    await ff.writeFile('selection-mask.pgm', pgm)
+    maskArgs = ['-loop', '1', '-framerate', layout.rate, '-i', 'selection-mask.pgm']
+  }
+  return {
+    reference,
+    frameCount: output.length,
+    inputArgs: [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', ...maskArgs],
+    // Duplicate grayscale into all YUV planes: gray→YUV conversion would put
+    // 128 into chroma mask planes and leak half the effect outside the mask.
+    filter: `[1:v]format=yuv420p[clean];[0:v]format=yuv420p[effect];[2:v]scale=${layout.width}:${layout.height}:flags=neighbor,format=gray,split=3[my][mu][mv];[mu]scale=${layout.width / 2}:${layout.height / 2}:flags=neighbor[muc];[mv]scale=${layout.width / 2}:${layout.height / 2}:flags=neighbor[mvc];[my][muc][mvc]mergeplanes=0x001020:yuv420p[alpha];[clean][effect][alpha]maskedmerge=enable='${outputGate(origins, interval)}'[v]`,
+  }
+}
+
+/** Two-source reference follows the transition's retained frames and A's clock. */
+export async function prepareTransitionReference(
+  ff: FFmpeg, sources: { file: File; chunks: AviChunk[] }[], output: AviChunk[],
+  filter: string, color: 'bt709' | null,
+): Promise<Blob> {
+  const corresponding = new Map<AviChunk, AviChunk>()
+  let cleanHead: Uint8Array | undefined
+  for (let index = 0; index < sources.length; index++) {
+    const source = sources[index]
+    await ff.writeFile(`transition-clean${index}.in`, new Uint8Array(await source.file.arrayBuffer()))
+    await execChecked(ff, ['-i', `transition-clean${index}.in`, '-an', '-vf', filter, '-c:v', 'ffv1', '-level', '1', '-g', '1', `transition-clean${index}.avi`])
+    const clean = parseAvi(await ff.readFile(`transition-clean${index}.avi`) as Uint8Array)
+    if (clean.chunks.length !== source.chunks.length) throw new Error('Transition reference does not match the input frames.')
+    cleanHead ??= clean.head
+    source.chunks.forEach((chunk, n) => corresponding.set(chunk, clean.chunks[n]))
+  }
+  await ff.writeFile('clean-mapped.avi', writeAvi(cleanHead!, output.map(chunk => {
+    const clean = corresponding.get(chunk)
+    if (!clean) throw new Error('Transition frame has no source reference.')
+    return clean
+  })))
+  await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
+  return new Blob([(await ff.readFile('clean-reference.mp4') as Uint8Array).slice()], { type: 'video/mp4' })
+}
+
+export const COMPOSITE_FILES = ['clean-source.mp4', 'clean-input.avi', 'clean-mapped.avi', 'clean-reference.mp4', 'selection-mask.raw', 'selection-masks.avi', 'selection-mapped.avi', 'selection-mask.pgm', 'transition-clean0.in', 'transition-clean1.in', 'transition-clean0.avi', 'transition-clean1.avi']

@@ -32,10 +32,13 @@ async fn mosh(
     mut options: dmosh_core::MoshOptions,
     on_progress: Channel<ProgressMsg>,
     preview: Option<bool>,
+    comparison: Option<bool>,
 ) -> Result<Response, String> {
     // Gate before doing any work (no-op in self-compiled builds).
     license::check(&app)?;
     let preview = preview.unwrap_or(false);
+    let comparison = comparison.unwrap_or(false);
+    options.comparison = comparison;
     if preview {
         // A free preview must stay a preview even if IPC is called directly.
         options.max_dimension = options.max_dimension.clamp(2, 360);
@@ -62,6 +65,20 @@ async fn mosh(
         };
         let out = dmosh_core::mosh(&inputs, &options, &progress)?;
         let bytes = std::fs::read(&out).map_err(|e| e.to_string())?;
+        let bytes = if comparison {
+            let reference = match std::fs::read(out.with_file_name("clean-reference.mp4")) {
+                Ok(reference) => reference,
+                Err(error) if options.effect == "transition" && error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(error) => return Err(format!("could not read the matched clean comparison: {error}")),
+            };
+            let length = u32::try_from(bytes.len()).map_err(|_| "the comparison result is too large")?;
+            let mut envelope = Vec::with_capacity(8 + bytes.len() + reference.len());
+            envelope.extend_from_slice(b"DMCP");
+            envelope.extend_from_slice(&length.to_le_bytes());
+            envelope.extend_from_slice(&bytes);
+            envelope.extend_from_slice(&reference);
+            envelope
+        } else { bytes };
 
         // Best-effort cleanup of both the job inputs and the engine's work dir.
         let _ = std::fs::remove_dir_all(&work);

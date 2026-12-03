@@ -2,15 +2,22 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MoshApp from './MoshApp'
+import type { EffectMask, FrameInterval } from '../mosh/selection'
 
 const mocks = vi.hoisted(() => ({
   process: vi.fn(), inspect: vi.fn(), preview: vi.fn(), invoke: vi.fn(),
-  check: vi.fn(), save: vi.fn(), install: vi.fn(), menu: vi.fn(), unlisten: vi.fn(),
+  check: vi.fn(), save: vi.fn(), install: vi.fn(), menu: vi.fn(), unlisten: vi.fn(), timeline: vi.fn(),
 }))
 vi.mock('../mosh/processQueue', () => ({ processMoshQueued: mocks.process }))
-vi.mock('./EffectPreview', () => ({ default: (props: { trim?: { start: number; end: number }; enabled?: boolean }) => {
+vi.mock('../mosh/sourceFrames', () => ({ inspectSourceTimeline: mocks.timeline }))
+vi.mock('./MaskEditor', () => ({ default: ({ onChange, onClose }: { onChange: (value: EffectMask) => void; onClose: () => void }) => (
+  <div role="dialog" aria-label="Fixture mask editor">
+    <button type="button" onClick={() => { onChange({ kind: 'rectangle', points: [{ x: 0.2, y: 0.3 }, { x: 0.7, y: 0.8 }] }); onClose() }}>Apply fixture area</button>
+  </div>
+) }))
+vi.mock('./EffectPreview', () => ({ default: (props: { trim?: { start: number; end: number }; enabled?: boolean; active?: boolean; frameRange?: FrameInterval; mask?: EffectMask; seekTime?: number }) => {
   mocks.preview(props)
-  return <div data-testid="effect-preview" data-trim={JSON.stringify(props.trim)} data-enabled={String(props.enabled)} />
+  return <div data-testid="effect-preview" data-trim={JSON.stringify(props.trim)} data-enabled={String(props.enabled)} data-active={String(props.active)} />
 } }))
 vi.mock('./mediaInfo', async () => ({ ...await vi.importActual<typeof import('./mediaInfo')>('./mediaInfo'), inspectMedia: mocks.inspect }))
 vi.mock('./useLatestRelease', () => ({ useLatestRelease: () => '0.2.2' }))
@@ -37,6 +44,10 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   mocks.process.mockResolvedValue(new Blob(['rendered video']))
   mocks.inspect.mockImplementation(async (blob: Blob) => blob instanceof File ? sourceInfo : outputInfo)
+  mocks.timeline.mockImplementation(async (_file: File, trim?: { start: number; end: number }) => {
+    const count = trim ? Math.round((trim.end - trim.start) * 24) : 250
+    return { timestamps: Array.from({ length: count }, (_, index) => index / 24), endTime: count / 24, width: 960, height: 540 }
+  })
   mocks.invoke.mockImplementation(async (command: string) => command === 'updater_enabled' ? true : command === 'license_status' ? { mode: 'licensed', remaining: 0 } : undefined)
   mocks.check.mockResolvedValue({ version: '0.2.3', download: vi.fn(async () => {}), install: mocks.install, close: vi.fn(async () => {}) })
   mocks.install.mockResolvedValue(undefined)
@@ -56,6 +67,7 @@ async function importPhone() {
 }
 async function moshBrowser() {
   fireEvent.click(screen.getByRole('button', { name: 'Mosh' }))
+  await screen.findByRole('button', { name: 'Mosh' })
   await waitFor(() => expect(screen.getByRole('link', { name: 'download' })).toBeTruthy())
 }
 function download() { return screen.getByRole('link', { name: 'download' }) as HTMLAnchorElement }
@@ -100,6 +112,8 @@ describe('phone footage workflow state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'P-frame shuffle' }))
     expect(download().getAttribute('href')).toBe(firstUrl)
     expect(download().getAttribute('download')).toBe(firstFilename)
+    expect(screen.queryByLabelText('Export details')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'current · 1' }))
     expect(screen.getByLabelText('Export details').textContent).toContain('P-frame duplication')
 
     let fail!: (error: Error) => void
@@ -148,20 +162,111 @@ describe('phone footage workflow state', () => {
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(firstUrl)
   })
 
-  it('passes source seconds to both preview and export, separately from effect range', async () => {
+  it('passes source seconds separately from decoded section frame boundaries to preview and export', async () => {
     render(<MoshApp />)
     await importPhone()
     expect(mocks.preview.mock.lastCall?.[0].trim).toBeUndefined()
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Section in' }), { target: { value: '4' } })
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Section out' }), { target: { value: '6' } })
-    fireEvent.change(screen.getByRole('slider', { name: 'Mosh start' }), { target: { value: '40' } })
-    fireEvent.change(screen.getByRole('slider', { name: 'Mosh end' }), { target: { value: '60' } })
-    fireEvent.click(screen.getByRole('button', { name: 'preview' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Limit effect to frames' }))
+    await screen.findByRole('spinbutton', { name: 'Effect in frame' })
+    expect(mocks.timeline.mock.lastCall?.[1]).toEqual({ start: 4, end: 6 })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Effect in frame' }), { target: { value: '17' } })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Effect out frame' }), { target: { value: '18' } })
     expect(mocks.preview.mock.lastCall?.[0].trim).toEqual({ start: 4, end: 6 })
-    expect(mocks.preview.mock.lastCall?.[0].range).toEqual({ start: 0.4, end: 0.6 })
+    expect(mocks.preview.mock.lastCall?.[0].frameRange).toEqual({ in: 17, out: 18, invert: undefined })
+    expect(mocks.preview.mock.lastCall?.[0].seekTime).toBeCloseTo(5.9)
+    expect(mocks.preview.mock.lastCall?.[0].active).toBe(true)
     await moshBrowser()
-    expect(mocks.process.mock.calls[0][1]).toMatchObject({ trim: { start: 4, end: 6 }, range: { start: 0.4, end: 0.6 } })
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ trim: { start: 4, end: 6 }, frameRange: { in: 17, out: 18 } })
+    expect(mocks.process.mock.calls[0][1].range).toBeUndefined()
     expect(Object.isFrozen(mocks.process.mock.calls[0][1].trim)).toBe(true)
+  })
+
+  it('uses half-open first and last frame boundaries, then ignores an unchecked inverted interval', async () => {
+    render(<MoshApp />)
+    await importPhone()
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Section in' }), { target: { value: '4' } })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Section out' }), { target: { value: '6' } })
+    expect(mocks.timeline).not.toHaveBeenCalled()
+    const limit = screen.getByRole('checkbox', { name: 'Limit effect to frames' }) as HTMLInputElement
+    expect(limit.checked).toBe(false)
+    fireEvent.click(limit)
+    expect(limit.checked).toBe(true)
+    const inFrame = await screen.findByRole('spinbutton', { name: 'Effect in frame' }) as HTMLInputElement
+    const outFrame = screen.getByRole('spinbutton', { name: 'Effect out frame' }) as HTMLInputElement
+    expect([inFrame.value, outFrame.value, outFrame.max]).toEqual(['0', '48', '48'])
+    fireEvent.change(outFrame, { target: { value: '1' } })
+    expect(mocks.preview.mock.lastCall?.[0].frameRange).toMatchObject({ in: 0, out: 1 })
+    await moshBrowser()
+    expect(mocks.process.mock.lastCall?.[1].frameRange).toMatchObject({ in: 0, out: 1 })
+
+    fireEvent.change(outFrame, { target: { value: '48' } })
+    fireEvent.change(inFrame, { target: { value: '47' } })
+    expect(mocks.preview.mock.lastCall?.[0].frameRange).toMatchObject({ in: 47, out: 48 })
+    await moshBrowser()
+    expect(mocks.process.mock.lastCall?.[1].frameRange).toMatchObject({ in: 47, out: 48 })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Invert frame range' }))
+    expect((screen.getByRole('checkbox', { name: 'Invert frame range' }) as HTMLInputElement).checked).toBe(true)
+    expect(mocks.preview.mock.lastCall?.[0].frameRange).toMatchObject({ in: 47, out: 48, invert: true })
+    await moshBrowser()
+    expect(mocks.process.mock.lastCall?.[1].frameRange).toMatchObject({ in: 47, out: 48, invert: true })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Limit effect to frames' }))
+    expect(limit.checked).toBe(false)
+    expect(screen.queryByRole('spinbutton', { name: 'Effect in frame' })).toBeNull()
+    expect(mocks.preview.mock.lastCall?.[0].frameRange).toBeUndefined()
+    await moshBrowser()
+    expect(mocks.process.mock.lastCall?.[1].frameRange).toBeUndefined()
+    expect(mocks.process.mock.lastCall?.[1].trim).toEqual({ start: 4, end: 6 })
+  })
+
+  it('forwards the enabled inverted mask, ignores it while unchecked, and clears it after changing source section', async () => {
+    render(<MoshApp />)
+    await importPhone()
+    fireEvent.click(screen.getByRole('button', { name: 'Mask effect' }))
+    expect(mocks.preview.mock.lastCall?.[0].enabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply fixture area' }))
+    expect(mocks.preview.mock.lastCall?.[0].mask).toMatchObject({ kind: 'rectangle', points: [{ x: 0.2, y: 0.3 }, { x: 0.7, y: 0.8 }] })
+    expect((screen.getByRole('checkbox', { name: 'Use mask' }) as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Invert mask' }))
+    expect((screen.getByRole('checkbox', { name: 'Invert mask' }) as HTMLInputElement).checked).toBe(true)
+    expect(mocks.preview.mock.lastCall?.[0].mask.invert).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use mask' }))
+    expect((screen.getByRole('checkbox', { name: 'Use mask' }) as HTMLInputElement).checked).toBe(false)
+    expect(mocks.preview.mock.lastCall?.[0].mask).toBeUndefined()
+    expect((screen.getByRole('checkbox', { name: 'Invert mask' }) as HTMLInputElement).disabled).toBe(true)
+    await moshBrowser()
+    expect(mocks.process.mock.lastCall?.[1].mask).toBeUndefined()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use mask' }))
+    expect((screen.getByRole('checkbox', { name: 'Use mask' }) as HTMLInputElement).checked).toBe(true)
+    await moshBrowser()
+    expect(mocks.process.mock.lastCall?.[1].mask).toMatchObject({ kind: 'rectangle', invert: true })
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Section in' }), { target: { value: '4' } })
+    expect(mocks.preview.mock.lastCall?.[0].mask).toBeUndefined()
+    expect(screen.queryByRole('checkbox', { name: 'Use mask' })).toBeNull()
+  })
+
+  it('keeps the same preview mounted across output, kept and comparison views', async () => {
+    render(<MoshApp />)
+    await importPhone()
+    const preview = screen.getByTestId('effect-preview')
+    expect(preview.getAttribute('data-active')).toBe('true')
+    expect(screen.queryByRole('button', { name: 'source' })).toBeNull()
+    await moshBrowser()
+    expect(screen.getByTestId('effect-preview')).toBe(preview)
+    expect(preview.getAttribute('data-active')).toBe('false')
+    expect(preview.closest('[aria-hidden="true"]')).toBeTruthy()
+    expect(screen.getByLabelText('Export details')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'preview' }))
+    expect(screen.getByTestId('effect-preview')).toBe(preview)
+    expect(preview.getAttribute('data-active')).toBe('true')
+    expect(screen.queryByLabelText('Export details')).toBeNull()
+    await moshBrowser()
+    fireEvent.click(screen.getByRole('button', { name: 'kept · 1' }))
+    expect(screen.getByTestId('effect-preview')).toBe(preview)
+    fireEvent.click(screen.getByRole('button', { name: 'compare' }))
+    expect(screen.getByTestId('effect-preview')).toBe(preview)
+    expect(preview.getAttribute('data-active')).toBe('false')
   })
 
   it('remembers actual units per effect and keeps codec compression independent', async () => {
