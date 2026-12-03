@@ -219,3 +219,9 @@ The workflow removes those generated intermediates before staging older tags;
 a fixture using the unchanged v0.2.3 helper verified that final installer and
 signature bytes remain untouched. Finished packages still receive all checksum,
 source-commit, updater-signature and uploaded-byte checks.
+
+The AppImage output directory also retains downloaded build tools whose names
+end in `.AppImage`. Before staging, the Linux workflow now requires the exact
+versioned dmosh AppImage and its signature to be nonempty regular files, then
+removes all other generated entries from that directory. The staging and
+cryptographic checks continue on the unchanged finished pair.

@@ -202,20 +202,24 @@ jobs:
           # Official prebuilt = trial-then-key build; self-compiled source stays free/unlocked.
           args: --features licensed --config src-tauri/tauri.release.conf.json -- --locked
 
-      - name: Remove AppImage build intermediates
+      - name: Keep finished AppImage release artifacts
         if: matrix.platform == 'linux-x86_64'
-        # AppDir is a working tree with normal library/icon symlinks. Only the
-        # finished AppImage and its signature belong in release staging. This
-        # also supports stable tags whose staging helper predates this filter.
+        # Tauri leaves AppDir and downloaded linuxdeploy AppImages beside the
+        # installer. The stable feed uses exactly this completed signed pair.
         run: |
           node --input-type=module <<'JS'
-          import { readdirSync, rmSync } from 'node:fs'
+          import { lstatSync, readFileSync, readdirSync, rmSync } from 'node:fs'
           import { join } from 'node:path'
           const directory = 'target/release/bundle/appimage'
+          const { version } = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'))
+          const installer = `dmosh_${version}_amd64.AppImage`
+          const keep = new Set([installer, `${installer}.sig`])
+          for (const name of keep) {
+            const file = lstatSync(join(directory, name))
+            if (!file.isFile() || file.size === 0) throw new Error(`Missing regular release artifact: ${name}`)
+          }
           for (const entry of readdirSync(directory, { withFileTypes: true })) {
-            if (entry.isDirectory() && entry.name.endsWith('.AppDir')) {
-              rmSync(join(directory, entry.name), { recursive: true, force: true })
-            }
+            if (!keep.has(entry.name)) rmSync(join(directory, entry.name), { recursive: true, force: true })
           }
           JS
 
