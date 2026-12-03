@@ -245,3 +245,19 @@ original tag's configuration and exact source commit, downloads that run's
 immutable artifacts, and repeats every integrity, signature and upload check.
 It can resume an existing draft by authenticated release listing; GitHub's
 by-tag endpoint only returns published releases.
+
+## Published 0.2.3 verification (2026-12-03)
+
+- Mac, Windows and Linux build jobs passed in source run `47065236649`.
+  Publication-only recovery run `47143665944` passed all provenance, source,
+  checksum, minisign, uploaded-byte and remote-tag checks and published v0.2.3.
+- All 20 public asset URLs returned HTTP 200. The live manifest has the correct
+  version and immutable tag URLs for Mac, NSIS, MSI and AppImage updates;
+  published artifact digests match all three platform metadata records.
+- The workspace Mac app downloaded and verified the real published update,
+  installed and restarted from 0.2.2 to 0.2.3, then reported that it was current.
+  Its existing license-state file remained byte-identical and the replaced app
+  passed strict deep codesign verification.
+- Windows/Linux installed-upgrade acceptance and native import/export after this
+  update remain unverified. The local trial was already expired, so this check
+  establishes state retention without claiming a paid activation or render test.
