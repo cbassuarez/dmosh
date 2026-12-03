@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
 
@@ -316,14 +317,27 @@ fn apply_single(effect: &str, chunks: &[Chunk], opts: &MoshOptions) -> Vec<Chunk
     }
 }
 
+static WORKDIR_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn reserve_workdir(nanos: u128) -> Result<PathBuf, String> {
+    let sequence = WORKDIR_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "dmosh-{}-{}-{}",
+        std::process::id(),
+        nanos,
+        sequence
+    ));
+    // Never adopt an existing directory: another job may still own its inputs.
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
 fn unique_workdir() -> Result<PathBuf, String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("dmosh-{}-{}", std::process::id(), nanos));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
+    reserve_workdir(nanos)
 }
 
 /// Datamosh one or two clips with native ffmpeg. Returns the output MP4 path.
@@ -415,6 +429,28 @@ mod tests {
     impl Drop for FixtureDir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn concurrent_jobs_with_the_same_timestamp_keep_separate_inputs() {
+        let jobs: Vec<_> = (0..16)
+            .map(|index| {
+                std::thread::spawn(move || {
+                    let dir = FixtureDir(reserve_workdir(u128::MAX).unwrap());
+                    std::fs::write(dir.0.join("input"), index.to_string()).unwrap();
+                    (index, dir)
+                })
+            })
+            .collect();
+        let completed: Vec<_> = jobs.into_iter().map(|job| job.join().unwrap()).collect();
+        let paths: std::collections::HashSet<_> = completed.iter().map(|(_, dir)| &dir.0).collect();
+        assert_eq!(paths.len(), completed.len());
+        for (index, dir) in &completed {
+            assert_eq!(
+                std::fs::read_to_string(dir.0.join("input")).unwrap(),
+                index.to_string()
+            );
         }
     }
 
