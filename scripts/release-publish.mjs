@@ -55,7 +55,16 @@ async function assertRemoteTagCommit() {
 
 async function getRelease() {
   const response = await request(`/repos/${repository}/releases/tags/${tag}`, { allowMissing: true })
-  return response ? response.json() : null
+  if (response) return response.json()
+  // The by-tag endpoint excludes drafts. Authenticated listing is required
+  // to resume a partially uploaded draft instead of creating another one.
+  for (let page = 1; ; page++) {
+    const list = await request(`/repos/${repository}/releases?per_page=100&page=${page}`)
+    const releases = await list.json()
+    const existing = releases.find((release) => release.tag_name === tag)
+    if (existing) return existing
+    if (releases.length < 100) return null
+  }
 }
 
 async function assertLatestVersion() {
@@ -121,8 +130,8 @@ async function validateRemoteAsset(actual, expected) {
 
 async function main() {
   requireContext()
-  await assertRemoteTagCommit()
   const { config } = readReleaseConfig(root, tag)
+  await assertRemoteTagCommit()
   const notes = releaseNotes(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), tag)
   const platforms = selection()
   assertDraft(await getRelease())

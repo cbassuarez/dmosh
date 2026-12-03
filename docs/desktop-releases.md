@@ -232,3 +232,16 @@ GitHub ignores that creation parameter for existing tags but evaluates it for
 workflow-write authorization; an older workflow revision can otherwise cause
 HTTP 403 with the Actions token. The tag check preserves the source pin without
 requesting broader permissions. API failures now include GitHub's error message.
+
+If only publication fails, retry it without rebuilding valid installers:
+
+```sh
+gh workflow run publish-release.yml --ref main -f tag=v0.2.3 -f source_run=47065236649
+```
+
+This manual recovery requires successful Mac, Windows and Linux build jobs from
+the desktop release workflow. It uses current publication tooling with the
+original tag's configuration and exact source commit, downloads that run's
+immutable artifacts, and repeats every integrity, signature and upload check.
+It can resume an existing draft by authenticated release listing; GitHub's
+by-tag endpoint only returns published releases.
