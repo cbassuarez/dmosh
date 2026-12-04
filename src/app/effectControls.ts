@@ -36,7 +36,7 @@ const definitions: Partial<Record<MoshEffect, EffectControlDefinition>> = {
   bloomBurst: { label: 'Burst repeats', min: 8, max: 50, step: 1, ticks: ticks(8, 50, 1, [8, 16, 24, 32, 40, 50]) },
   stutter: { label: 'Repeat interval', min: 1, max: 16, step: 1, ticks: ticks(1, 16, 1, [1, 4, 8, 12, 16]) },
   shuffle: { label: 'Shuffle group size', min: 1, max: 8, step: 1, ticks: ticks(1, 8, 1, [1, 2, 3, 4, 5, 6, 7, 8]) },
-  flow: { label: 'Warp limit', min: 0.8, max: 5.8, step: 0.1, ticks: ticks(0.8, 5.8, 0.1, [0.8, 1.8, 2.8, 3.8, 4.8, 5.8], (value) => `${value}%`) },
+  flow: { label: 'Warp limit', min: 0.8, max: 5.8, step: 0.1, ticks: ticks(0.8, 5.8, 0.1, [0.8, 1.8, 2.8, 3.8, 4.8, 5.8], (value) => value === 5.8 ? '5.8%' : String(value)) },
   transition: { label: 'Removal window', min: 0, max: 100, step: 1, ticks: ticks(0, 100, 1, [0, 25, 50, 75, 100], (value) => value === 0 ? 'Cut' : value === 100 ? 'End' : `${value}%`) },
   motionExtraction: { label: 'Frame offset', min: MOTION_OFFSET.min, max: MOTION_OFFSET.max, step: 1, ticks: ticks(MOTION_OFFSET.min, MOTION_OFFSET.max, 1, [1, 2, 4, 8, 12]) },
 }
