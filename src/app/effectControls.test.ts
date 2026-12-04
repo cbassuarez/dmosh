@@ -17,7 +17,7 @@ describe('effect controls in engine units', () => {
     expect(DEFAULT_EFFECT_VALUES).toMatchObject({ bloom: 4, bloomBurst: 37, stutter: 5, shuffle: 3, flow: 4.3, transition: 70 })
   })
 
-  it.each(effects)('%s has one real detent per representable unit and roundtrips each one', (effect) => {
+  it.each([...effects, 'motionExtraction'] as MoshEffect[])('%s has one real detent per representable unit and roundtrips each one', (effect) => {
     const control = getEffectControl(effect)!
     const intensities = control.ticks.map(({ value }) => toIntensity(effect, value))
     expect(new Set(intensities).size).toBe(control.ticks.length)
@@ -28,6 +28,13 @@ describe('effect controls in engine units', () => {
       expect(intensity).toBeLessThanOrEqual(1)
       expect(fromIntensity(effect, intensity)).toBe(value)
     }
+  })
+
+  it('defaults motion extraction to four frames and labels useful offsets', () => {
+    expect(fromIntensity('motionExtraction')).toBe(4)
+    expect(DEFAULT_EFFECT_VALUES.motionExtraction).toBe(4)
+    expect(getEffectControl('motionExtraction')?.ticks.filter((tick) => tick.label).map((tick) => tick.value)).toEqual([1, 2, 4, 8, 12])
+    expect(describeEffectControl('motionExtraction', 8)).toBe('8-frame offset')
   })
 
   it('makes each repetition detent produce that many total occurrences of every P-frame', () => {

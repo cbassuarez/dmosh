@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.0 - 2026-12-04
+
+- Add Motion lens to reveal movement and changes in light between frames.
+  Choose mid-gray or black, and preview each setting on the flower clip.
+- Preview all six codec compression settings from the slider in the sidebar.
+- Explain the mask button on hover or keyboard focus before a clip is loaded.
+
 ## v0.4.1 - 2026-12-04
 
 - Keep effect hover previews compact and inside the controls sidebar so the

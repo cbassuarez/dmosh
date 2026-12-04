@@ -20,6 +20,7 @@ fn main() {
         effect,
         intensity: 0.7,
         compression: None,
+        motion_black_background: false,
         max_dimension: 480,
         keep_audio: false,
         seed: 0x6d6f_7368,

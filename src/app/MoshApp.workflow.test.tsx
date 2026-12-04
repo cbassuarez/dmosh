@@ -15,7 +15,7 @@ vi.mock('./MaskEditor', () => ({ default: ({ onChange, onClose }: { onChange: (v
     <button type="button" onClick={() => { onChange({ kind: 'rectangle', points: [{ x: 0.2, y: 0.3 }, { x: 0.7, y: 0.8 }] }); onClose() }}>Apply fixture area</button>
   </div>
 ) }))
-vi.mock('./EffectPreview', () => ({ default: (props: { trimToFrameRange?: boolean; sectionStart?: number; enabled?: boolean; active?: boolean; frameRange?: FrameInterval; mask?: EffectMask; seekTime?: number }) => {
+vi.mock('./EffectPreview', () => ({ default: (props: { trimToFrameRange?: boolean; sectionStart?: number; enabled?: boolean; active?: boolean; frameRange?: FrameInterval; mask?: EffectMask; seekTime?: number; motionBlackBackground?: boolean }) => {
   mocks.preview(props)
   return <div data-testid="effect-preview" data-enabled={String(props.enabled)} data-active={String(props.active)} />
 } }))
@@ -211,10 +211,22 @@ describe('phone footage workflow state', () => {
     expect(mocks.process.mock.lastCall?.[1].frameRange).toEqual({ in: 249, out: 250 })
   })
 
+  it('describes the mask without allowing setup before a clip is loaded', async () => {
+    await act(async () => { render(<MoshApp />) })
+    const mask = screen.getByRole('button', { name: 'Mask effect' })
+    const help = document.getElementById(mask.getAttribute('aria-describedby')!)
+    expect(mask.getAttribute('aria-disabled')).toBe('true')
+    expect(help?.getAttribute('role')).toBe('tooltip')
+    expect(help?.textContent).toContain('Limit the effect to a drawn area or tracked subject.')
+    fireEvent.click(mask)
+    expect(screen.queryByRole('dialog', { name: 'Fixture mask editor' })).toBeNull()
+  })
+
   it('bypasses an inverted mask without losing it or remapping it after a Section edit', async () => {
     render(<MoshApp />)
     await importPhone()
     const mask = screen.getByRole('button', { name: 'Mask effect' })
+    expect(mask.getAttribute('aria-disabled')).toBe('false')
     expect(mask.getAttribute('aria-haspopup')).toBe('dialog')
     fireEvent.click(mask)
     expect(mocks.preview.mock.lastCall?.[0].enabled).toBe(false)
@@ -286,6 +298,26 @@ describe('phone footage workflow state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Residual sort' }))
     await moshBrowser()
     expect(mocks.process.mock.calls[1][1]).toMatchObject({ effect: 'sort', compression: 6 })
+  })
+
+  it('starts Motion lens on gray and forwards black mode to its preview and export', async () => {
+    render(<MoshApp />)
+    expect(screen.queryByRole('checkbox', { name: 'Black background' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Motion lens' }))
+    const background = screen.getByRole('checkbox', { name: 'Black background' }) as HTMLInputElement
+    expect(background.checked).toBe(false)
+    await importPhone()
+    expect(mocks.preview.mock.lastCall?.[0].motionBlackBackground).toBe(false)
+    await moshBrowser()
+    expect(mocks.process.mock.lastCall?.[1].motionBlackBackground).toBe(false)
+    expect(screen.getByLabelText('Export details').textContent).toContain('gray background')
+
+    fireEvent.click(background)
+    expect(background.checked).toBe(true)
+    expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({ motionBlackBackground: true, active: true })
+    await moshBrowser()
+    expect(mocks.process.mock.lastCall?.[1].motionBlackBackground).toBe(true)
+    expect(screen.getByLabelText('Export details').textContent).toContain('black background')
   })
 
   it('protects unsaved kept and current desktop takes independently', async () => {

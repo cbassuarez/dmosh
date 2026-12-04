@@ -1,6 +1,5 @@
 import { useId } from 'react'
-import type { MoshEffect } from '../mosh/datamosh'
-import { normalizeDetent, type ControlTick } from './effectControls'
+import { normalizeDetent, type ControlTick, type SliderDemo } from './effectControls'
 
 interface Props {
   label: string
@@ -13,11 +12,11 @@ interface Props {
   description?: string
   ariaValueText?: string
   disabled?: boolean
-  demoEffect?: MoshEffect
+  demo?: SliderDemo
   onChange: (value: number) => void
 }
 
-export default function DetentedSlider({ label, value, min, max, step, ticks, valueText, description, ariaValueText, disabled, demoEffect, onChange }: Props) {
+export default function DetentedSlider({ label, value, min, max, step, ticks, valueText, description, ariaValueText, disabled, demo, onChange }: Props) {
   const id = useId()
   const current = normalizeDetent(value, min, max, step)
   const percent = (unit: number) => (unit - min) / (max - min) * 100
@@ -28,7 +27,7 @@ export default function DetentedSlider({ label, value, min, max, step, ticks, va
         <label htmlFor={id} className="text-neutral-600">{label}</label>
         <output htmlFor={id} className="font-mono tabular-nums text-neutral-800">{valueText}</output>
       </div>
-      <div data-effect-demo={demoEffect}>
+      <div data-effect-demo={demo}>
         <div className="relative mt-1 h-9">
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-[6px] top-1/2 h-px bg-neutral-300" />
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-[6px] top-1/2">

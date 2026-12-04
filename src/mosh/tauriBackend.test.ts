@@ -50,6 +50,19 @@ describe('native request identity', () => {
     expect(new Uint8Array(await getRenderReference(result)!.arrayBuffer())).toEqual(new Uint8Array([5, 6, 7, 8]))
   })
 
+  it('passes both Motion lens background modes through IPC', async () => {
+    const file = new File(['video'], 'phone.mov')
+    await tauriBackend.process([file], { effect: 'motionExtraction' })
+    expect(mocks.invoke).toHaveBeenLastCalledWith('mosh', expect.objectContaining({
+      options: expect.objectContaining({ motionBlackBackground: false }),
+    }))
+    await tauriBackend.process([file], { effect: 'motionExtraction', motionBlackBackground: true, preview: true })
+    expect(mocks.invoke).toHaveBeenLastCalledWith('mosh', expect.objectContaining({
+      preview: true,
+      options: expect.objectContaining({ motionBlackBackground: true }),
+    }))
+  })
+
   it('forwards both inverted selections and requests the explicit comparison envelope', async () => {
     const frameRange = { in: 2, out: 7, invert: true }
     const mask = { kind: 'ellipse' as const, points: [{ x: 0.2, y: 0.1 }, { x: 0.8, y: 0.9 }], invert: true }

@@ -1,6 +1,6 @@
 import type { MoshOptions } from '../mosh/datamosh'
 import type { MediaInfo } from './mediaInfo'
-import { resolveCodecCompression } from '../mosh/codecCompression'
+import { resolveCodecCompression, usesCodecCompression } from '../mosh/codecCompression'
 import { describeEffectControl, fromIntensity } from './effectControls'
 
 export interface Take {
@@ -27,20 +27,22 @@ export function snapshotRecipe(options: MoshOptions): Readonly<MoshOptions> {
 }
 
 export function takeFilename(effect: MoshOptions['effect'], id: number): string {
-  return `dmosh-${effect}-take-${id}.mp4`
+  const effectName = effect === 'motionExtraction' ? 'motion-lens' : effect
+  return `dmosh-${effectName}-take-${id}.mp4`
 }
 
 /** Describe the captured recipe, including recipes made before unit controls. */
 export function describeTakeParameters(recipe: Readonly<MoshOptions>): string {
   const intensity = recipe.intensity ?? 0.7
   const repeatOff = recipe.effect === 'stutter' && intensity <= 0
-  const control = repeatOff ? 'repeat off' : describeEffectControl(recipe.effect, fromIntensity(recipe.effect, intensity))
+  const control = repeatOff ? 'repeat off' : describeEffectControl(recipe.effect, fromIntensity(recipe.effect, recipe.intensity))
   const values = control ? [control] : []
   if (recipe.effect === 'stutter' && !repeatOff) {
     const extra = recipe.repeat ?? Math.max(1, Math.round(8 * Math.max(0, Math.min(1, intensity))))
     values.push(`${extra} extra copies per hit`)
   }
-  if (recipe.effect !== 'flow') values.push(`codec compression ${resolveCodecCompression(intensity, recipe.compression)}`)
+  if (usesCodecCompression(recipe.effect)) values.push(`codec compression ${resolveCodecCompression(intensity, recipe.compression)}`)
+  if (recipe.effect === 'motionExtraction') values.push(recipe.motionBlackBackground ? 'black background' : 'gray background')
   if (recipe.mask) values.push(`${recipe.mask.invert ? 'inverted ' : ''}${recipe.mask.kind} mask`)
   if (recipe.frameRange) values.push(`${recipe.frameRange.invert ? 'outside' : 'frames'} [${recipe.frameRange.in}, ${recipe.frameRange.out})`)
   return values.join(' · ')

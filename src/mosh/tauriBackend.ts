@@ -2,6 +2,7 @@ import { invoke, Channel } from '@tauri-apps/api/core'
 import type { MoshBackend } from './backend'
 import type { MoshOptions } from './datamosh'
 import { normalizeCodecCompression } from './codecCompression'
+import { MOTION_OFFSET, motionOffsetIntensity } from './motionExtraction'
 import { attachComparisonNote, attachRenderReference } from './renderArtifacts'
 
 // Desktop (Tauri) backend: the native Rust engine (dmosh-core) does the heavy
@@ -17,7 +18,8 @@ interface ProgressMsg {
 function toRustOptions(o: MoshOptions) {
   return {
     effect: o.effect,
-    intensity: o.intensity ?? 0.7,
+    intensity: o.intensity ?? (o.effect === 'motionExtraction' ? motionOffsetIntensity(MOTION_OFFSET.default) : 0.7),
+    motionBlackBackground: o.motionBlackBackground ?? false,
     compression: o.compression === undefined ? null : normalizeCodecCompression(o.compression),
     maxDimension: o.maxDimension ?? 1280,
     keepAudio: o.keepAudio ?? false,

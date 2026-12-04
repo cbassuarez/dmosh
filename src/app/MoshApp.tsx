@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Download, RotateCcw, Dices, AlertTriangle, X, Github, Info, Heart, Scan } from 'lucide-react'
 import { type MoshEffect } from '../mosh/datamosh'
+import { CODEC_COMPRESSION, usesCodecCompression } from '../mosh/codecCompression'
 import type { EffectMask, FrameInterval } from '../mosh/selection'
 import type { FrameTimeline } from '../mosh/frameTimeline'
 import { inspectSourceTimeline } from '../mosh/sourceFrames'
@@ -43,10 +44,14 @@ const EFFECTS: EffectDef[] = [
   { id: 'sort', name: 'Residual sort', blurb: 'Orders predicted frames by encoded size (≈ motion energy).', clips: 1 },
   { id: 'reverse', name: 'P-frame reversal', blurb: 'Plays the predicted-frame motion backward over the footage.', clips: 1 },
   { id: 'transition', name: 'I-frame removal', blurb: 'Strips I/P frames at the cut between two clips so A melts into B.', clips: 2 },
+  { id: 'motionExtraction', name: 'Motion lens', blurb: 'Compares frames at different times to isolate motion and changes in light.', clips: 1 },
 ]
 
 const REPEAT_TICKS = Array.from({ length: 16 }, (_, i) => ({ value: i + 1, label: [1, 4, 8, 12, 16].includes(i + 1) ? String(i + 1) : undefined }))
-const COMPRESSION_TICKS = Array.from({ length: 6 }, (_, i) => ({ value: i + 4, label: String(i + 4) }))
+const COMPRESSION_TICKS = Array.from({ length: CODEC_COMPRESSION.max - CODEC_COMPRESSION.min + 1 }, (_, i) => {
+  const value = CODEC_COMPRESSION.min + i
+  return { value, label: String(value) }
+})
 const RANDOMIZED: ReadonlySet<MoshEffect> = new Set<MoshEffect>(['shuffle'])
 const SOFT_SIZE_WARN = 40 * 1024 * 1024
 const GITHUB_URL = 'https://github.com/cbassuarez/dmosh'
@@ -89,7 +94,9 @@ export default function MoshApp() {
   const [effect, setEffect] = useState<MoshEffect>('bloom')
   const [effectValues, setEffectValues] = useState(() => ({ ...DEFAULT_EFFECT_VALUES }))
   const intensity = toIntensity(effect, effectValues[effect]) ?? 0.7
-  const [compression, setCompression] = useState(8)
+  const [compression, setCompression] = useState<number>(CODEC_COMPRESSION.default)
+  const [motionBlackBackground, setMotionBlackBackground] = useState(false)
+  const activeMotionBlackBackground = effect === 'motionExtraction' ? motionBlackBackground : undefined
   const [frameSelection, setFrameSelection] = useState<FrameInterval>()
   const [trimSection, setTrimSection] = useState(false)
   const [sourceFrames, setSourceFrames] = useState<{ file: File; timeline?: FrameTimeline; error?: string }>()
@@ -167,6 +174,8 @@ export default function MoshApp() {
   const ready = clipA != null && (needsTwo ? clipB != null : !readingFrames)
   const working = status === 'working'
   const controlsDisabled = working || saving || updates.installing
+  const maskDisabled = !clipA || readingFrames || controlsDisabled
+  const maskHelpId = useId()
 
   const urlA = useMemo(() => (clipA ? URL.createObjectURL(clipA) : null), [clipA])
   const urlB = useMemo(() => (clipB ? URL.createObjectURL(clipB) : null), [clipB])
@@ -243,7 +252,7 @@ export default function MoshApp() {
       setPhase('warming up')
       try {
         const inputs = needsTwo ? [clipA, clipB!] : [clipA]
-        const recipe = snapshotRecipe({ effect, intensity, compression, seed: runSeed, keepAudio, frameRange: activeFrameRange, trimToFrameRange, mask: activeMask, comparison: true, dropI, dropP, repeat })
+        const recipe = snapshotRecipe({ effect, intensity, compression, motionBlackBackground: activeMotionBlackBackground, seed: runSeed, keepAudio, frameRange: activeFrameRange, trimToFrameRange, mask: activeMask, comparison: true, dropI, dropP, repeat })
         const blob = await processMoshQueued(
           inputs,
           recipe,
@@ -276,7 +285,7 @@ export default function MoshApp() {
         activityRef.current.working = false
       }
     },
-    [clipA, clipB, needsTwo, ready, effect, intensity, compression, keepAudio, activeFrameRange, trimToFrameRange, activeMask, dropI, dropP, repeat, updateInstallingNow],
+    [clipA, clipB, needsTwo, ready, effect, intensity, compression, activeMotionBlackBackground, keepAudio, activeFrameRange, trimToFrameRange, activeMask, dropI, dropP, repeat, updateInstallingNow],
   )
 
   const vary = useCallback(() => {
@@ -534,6 +543,12 @@ export default function MoshApp() {
           <Section title="Parameters">
             <div className="space-y-4">
               <EffectControl effect={effect} value={effectValues[effect]} disabled={controlsDisabled} onChange={(value) => setEffectValues((current) => ({ ...current, [effect]: value }))} />
+              {effect === 'motionExtraction' && (
+                <CheckBoxRow checked={motionBlackBackground} disabled={controlsDisabled} onClick={() => {
+                  setMotionBlackBackground(value => !value)
+                  setView('preview')
+                }}>Black background</CheckBoxRow>
+              )}
               {needsRepeat && (
                 <DetentedSlider label="Extra copies per hit" value={repeat} min={1} max={16} step={1} ticks={REPEAT_TICKS} valueText={`${repeat} extra`} ariaValueText={`${repeat} extra copies at each repeat`} description="Additional copies each time the interval hits a motion frame." disabled={controlsDisabled} onChange={setRepeat} />
               )}
@@ -549,18 +564,23 @@ export default function MoshApp() {
               {!needsTwo && (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    <button type="button" aria-label="Mask effect" aria-pressed={mask ? maskEnabled : undefined} aria-haspopup={mask ? undefined : 'dialog'}
-                      title={mask ? (maskEnabled ? 'Bypass effect mask' : 'Enable effect mask') : 'Set up effect mask'}
-                      disabled={!clipA || readingFrames || controlsDisabled}
-                      onClick={() => {
-                        if (!mask) { setMaskOpen(true); return }
-                        setMaskEnabled(enabled => !enabled)
-                        setView('preview')
-                      }}
-                      className={`relative grid h-9 w-9 place-items-center border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-40 ${maskEnabled ? 'border-neutral-800 bg-neutral-800 text-white' : 'border-neutral-300 text-neutral-700 hover:border-neutral-500'}`}>
-                      <Scan size={16} aria-hidden="true" />
-                      {mask && !maskEnabled && <span aria-hidden="true" className="pointer-events-none absolute h-px w-3 -rotate-45 bg-current" />}
-                    </button>
+                    <div className="group/mask relative">
+                      <button type="button" aria-label="Mask effect" aria-describedby={maskHelpId} aria-pressed={mask ? maskEnabled : undefined}
+                        aria-haspopup={mask ? undefined : 'dialog'} aria-disabled={maskDisabled}
+                        onClick={() => {
+                          if (maskDisabled) return
+                          if (!mask) { setMaskOpen(true); return }
+                          setMaskEnabled(enabled => !enabled)
+                          setView('preview')
+                        }}
+                        className={`peer relative grid h-9 w-9 place-items-center border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 ${maskEnabled ? 'border-neutral-800 bg-neutral-800 text-white' : 'border-neutral-300 text-neutral-700 hover:border-neutral-500'}`}>
+                        <Scan size={16} aria-hidden="true" />
+                        {mask && !maskEnabled && <span aria-hidden="true" className="pointer-events-none absolute h-px w-3 -rotate-45 bg-current" />}
+                      </button>
+                      <span id={maskHelpId} role="tooltip" className="invisible pointer-events-none absolute left-full top-1/2 z-10 ml-2 w-48 -translate-y-1/2 border border-neutral-300 bg-white px-2 py-1 text-[11px] leading-tight text-neutral-700 shadow-sm group-hover/mask:visible peer-focus-visible:visible">
+                        Limit the effect to a drawn area or tracked subject.
+                      </span>
+                    </div>
                     {mask && <button type="button" disabled={controlsDisabled} onClick={() => setMaskOpen(true)} className="px-1 py-2 text-xs text-neutral-600 underline underline-offset-2 disabled:opacity-40">Edit mask</button>}
                   </div>
                   {mask && <CheckBoxRow checked={Boolean(mask.invert)} disabled={controlsDisabled || !maskEnabled} onClick={() => {
@@ -569,11 +589,14 @@ export default function MoshApp() {
                   }}>Invert mask</CheckBoxRow>}
                 </div>
               )}
-              {effect !== 'flow' && (
+              {usesCodecCompression(effect) && (
                 <details className="border-t border-neutral-200 pt-3">
                   <summary className="cursor-pointer text-sm text-neutral-600">Codec compression <span className="ml-2 font-mono text-neutral-800">{compression}</span></summary>
                   <div className="mt-3">
-                    <DetentedSlider label="Codec compression" value={compression} min={4} max={9} step={1} ticks={COMPRESSION_TICKS} valueText={String(compression)} ariaValueText={`${compression}; 4 keeps more detail, 9 makes coarser blocks`} description="4 keeps more detail; 9 makes coarser blocks. Sets compression before the effect." disabled={controlsDisabled} onChange={setCompression} />
+                    <DetentedSlider label="Codec compression" value={compression} min={CODEC_COMPRESSION.min} max={CODEC_COMPRESSION.max} step={1} ticks={COMPRESSION_TICKS}
+                      valueText={String(compression)} ariaValueText={`${compression}. 4 keeps more detail. 9 makes coarser blocks.`}
+                      description="Higher values make coarser blocks before the effect. Preview uses P-frame duplication."
+                      demo="compression" disabled={controlsDisabled} onChange={setCompression} />
                   </div>
                 </details>
               )}
@@ -652,7 +675,7 @@ export default function MoshApp() {
           <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
             {clipA && urlA && <div className={view === 'preview' ? 'absolute inset-4' : 'hidden'} aria-hidden={view !== 'preview' || undefined}>
               <EffectPreview key={urlA} clipA={clipA} clipB={clipB} sourceUrl={urlA}
-                effect={effect} intensity={intensity} compression={compression}
+                effect={effect} intensity={intensity} compression={compression} motionBlackBackground={activeMotionBlackBackground}
                 frameRange={activeFrameRange} mask={activeMask} repeat={repeat}
                 dropI={dropI} dropP={dropP} seed={seed} trimToFrameRange={trimToFrameRange}
                 sectionStart={frameTimeline ? (frameTimeline.startTime ?? 0) + (trimToFrameRange ? frameTimeline.timestamps[frameRange.in] : 0) : undefined}
@@ -743,7 +766,7 @@ export default function MoshApp() {
       {desktopOpen && <AboutModal version={releaseVersion} onClose={() => setDesktopOpen(false)} />}
       {startOpen && <StartModal onClose={closeStart} />}
       {maskOpen && clipA && <MaskEditor file={clipA} value={mask} onChange={value => { setMask(value); setMaskEnabled(!!value && (!mask || maskEnabled)) }} onClose={() => setMaskOpen(false)} />}
-      <EffectDemo containerRef={sidebarRef} effectValues={effectValues} disabled={controlsDisabled || startOpen || maskOpen || desktopOpen} />
+      <EffectDemo containerRef={sidebarRef} effectValues={effectValues} compression={compression} motionBlackBackground={motionBlackBackground} disabled={controlsDisabled || startOpen || maskOpen || desktopOpen} />
     </div>
   )
 }

@@ -1,6 +1,8 @@
 import type { MoshEffect } from '../mosh/datamosh'
+import { MOTION_OFFSET, motionOffsetFrames, motionOffsetIntensity } from '../mosh/motionExtraction'
 
 export interface ControlTick { value: number; label?: string }
+export type SliderDemo = MoshEffect | 'compression'
 export interface EffectControlDefinition {
   label: string
   min: number
@@ -16,6 +18,7 @@ export const DEFAULT_EFFECT_VALUES: Readonly<Record<MoshEffect, number>> = Objec
   shuffle: 3,
   flow: 4.3,
   transition: 70,
+  motionExtraction: MOTION_OFFSET.default,
   sort: 0,
   reverse: 0,
 })
@@ -35,6 +38,7 @@ const definitions: Partial<Record<MoshEffect, EffectControlDefinition>> = {
   shuffle: { label: 'Shuffle group size', min: 1, max: 8, step: 1, ticks: ticks(1, 8, 1, [1, 2, 3, 4, 5, 6, 7, 8]) },
   flow: { label: 'Warp limit', min: 0.8, max: 5.8, step: 0.1, ticks: ticks(0.8, 5.8, 0.1, [0.8, 1.8, 2.8, 3.8, 4.8, 5.8], (value) => `${value}%`) },
   transition: { label: 'Removal window', min: 0, max: 100, step: 1, ticks: ticks(0, 100, 1, [0, 25, 50, 75, 100], (value) => value === 0 ? 'Cut' : value === 100 ? 'End' : `${value}%`) },
+  motionExtraction: { label: 'Frame offset', min: MOTION_OFFSET.min, max: MOTION_OFFSET.max, step: 1, ticks: ticks(MOTION_OFFSET.min, MOTION_OFFSET.max, 1, [1, 2, 4, 8, 12]) },
 }
 
 export function getEffectControl(effect: MoshEffect): EffectControlDefinition | null {
@@ -83,14 +87,15 @@ export function toIntensity(effect: MoshEffect, value: number): number | undefin
     case 'shuffle': return (8 - unit) / 7
     case 'flow': return (unit - 0.8) / 5
     case 'transition': return unit / 100
+    case 'motionExtraction': return motionOffsetIntensity(unit)
     case 'sort':
     case 'reverse': return undefined
   }
 }
 
 /** Recover the representable unit value from an existing render recipe. */
-export function fromIntensity(effect: MoshEffect, intensity = 0.7): number {
-  const amount = Number.isFinite(intensity) ? Math.max(0, Math.min(1, intensity)) : 0.7
+export function fromIntensity(effect: MoshEffect, intensity?: number): number {
+  const amount = intensity !== undefined && Number.isFinite(intensity) ? Math.max(0, Math.min(1, intensity)) : 0.7
   switch (effect) {
     case 'bloom': return 2 + Math.round(amount * 3)
     case 'bloomBurst': return Math.round(8 + amount * 42)
@@ -98,6 +103,7 @@ export function fromIntensity(effect: MoshEffect, intensity = 0.7): number {
     case 'shuffle': return Math.max(1, Math.round(8 - amount * 7))
     case 'flow': return normalizeEffectValue(effect, 0.8 + amount * 5)
     case 'transition': return Math.round(amount * 100)
+    case 'motionExtraction': return motionOffsetFrames(intensity)
     case 'sort':
     case 'reverse': return DEFAULT_EFFECT_VALUES[effect]
   }
@@ -108,8 +114,9 @@ export function effectValueText(effect: MoshEffect, value: number): string {
   switch (effect) {
     case 'bloom': return `${unit}×`
     case 'bloomBurst': return `${unit} extra frames`
-    case 'stutter': return `${unit} ${unit === 1 ? 'frame' : 'frames'}`
-    case 'shuffle': return `${unit} ${unit === 1 ? 'frame' : 'frames'}`
+    case 'stutter':
+    case 'shuffle':
+    case 'motionExtraction': return `${unit} ${unit === 1 ? 'frame' : 'frames'}`
     case 'flow': return `${unit.toFixed(1)}% per frame`
     case 'transition': return unit === 0 ? 'Cut only' : `${unit}% of clip B`
     case 'sort':
@@ -126,6 +133,7 @@ export function effectAriaValueText(effect: MoshEffect, value: number): string {
     case 'shuffle': return `Groups of ${unit} motion ${unit === 1 ? 'frame' : 'frames'}`
     case 'flow': return `${unit.toFixed(1)} percent maximum shift per axis per frame`
     case 'transition': return unit === 0 ? 'Cut frame only' : `${unit} percent of clip B`
+    case 'motionExtraction': return `Compare with ${unit} ${unit === 1 ? 'frame' : 'frames'} earlier`
     case 'sort':
     case 'reverse': return ''
   }
@@ -140,6 +148,7 @@ export function effectControlDescription(effect: MoshEffect, value: number): str
     case 'shuffle': return `Keeps ${unit} motion ${unit === 1 ? 'frame' : 'frames'} together, then shuffles the groups.`
     case 'flow': return `Per-frame cap: ${unit.toFixed(1)}% of width horizontally and ${unit.toFixed(1)}% of height vertically. Raising it allows larger shifts; smaller shifts are not amplified.`
     case 'transition': return 'Window at the start of clip B. Keyframe spacing can make changes stepwise.'
+    case 'motionExtraction': return 'A short offset picks out quick changes. A longer offset shows slower movement.'
     case 'sort':
     case 'reverse': return ''
   }
@@ -155,6 +164,7 @@ export function describeEffectControl(effect: MoshEffect, value: number): string
     case 'shuffle': return `${unit}-frame shuffle groups`
     case 'flow': return `${unit.toFixed(1)}% warp limit`
     case 'transition': return unit === 0 ? 'cut-only removal window' : `${unit}% removal window in clip B`
+    case 'motionExtraction': return `${unit}-frame offset`
     case 'sort':
     case 'reverse': return ''
   }

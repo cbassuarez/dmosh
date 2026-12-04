@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import EffectDemo from './EffectDemo'
 import EffectControl from './EffectControl'
+import DetentedSlider from './DetentedSlider'
 import { DEFAULT_EFFECT_VALUES } from './effectControls'
 
 let rowTop = 100
@@ -12,16 +13,21 @@ let frame: FrameRequestCallback | undefined
 const originalHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
 const selected = vi.fn()
 
-function Fixture({ disabled = false, bloom = 4 }: { disabled?: boolean; bloom?: number }) {
+function Fixture({ disabled = false, bloom = 4, compression = 8, motionBlackBackground }: {
+  disabled?: boolean; bloom?: number; compression?: number; motionBlackBackground?: boolean
+}) {
   const list = useRef<HTMLDivElement>(null)
   return <>
     <aside style={{ overflowY: 'auto' }}><div ref={list}>
       <button type="button" data-effect-demo="bloom" onClick={selected}>P-frame duplication</button>
       <button type="button" data-effect-demo="stutter" onClick={selected}>Interval repeat</button>
+      <button type="button" data-effect-demo="motionExtraction" onClick={selected}>Motion lens</button>
       <EffectControl effect="bloom" value={bloom} onChange={selected} />
+      <DetentedSlider label="Codec compression" min={4} max={9} step={1} value={compression} valueText={String(compression)}
+        ticks={[4, 5, 6, 7, 8, 9].map(value => ({ value, label: String(value) }))} demo="compression" onChange={selected} />
     </div></aside>
     <button type="button">Elsewhere</button>
-    <EffectDemo containerRef={list} effectValues={{ ...DEFAULT_EFFECT_VALUES, bloom }} disabled={disabled} />
+    <EffectDemo containerRef={list} effectValues={{ ...DEFAULT_EFFECT_VALUES, bloom }} compression={compression} motionBlackBackground={motionBlackBackground} disabled={disabled} />
   </>
 }
 const video = () => document.querySelector<HTMLVideoElement>('video[data-effect-demo-video]')
@@ -136,6 +142,36 @@ describe('effect row demonstrations', () => {
     expect(video()).toBeTruthy()
     act(() => first().blur())
     expect(video()).toBeNull()
+  })
+
+  it('auditions compression detents without changing the saved value and follows it on keyboard focus', () => {
+    const view = render(<Fixture />)
+    const slider = screen.getByRole('slider', { name: 'Codec compression' }) as HTMLInputElement
+    expect(video()).toBeNull()
+    hover(slider, 'mouse', 14)
+    advance()
+    expect(video()?.getAttribute('src')).toBe('/examples/effects/compression/4.mp4')
+    fireEvent.pointerMove(slider, { pointerType: 'mouse', clientX: 326 })
+    advance()
+    expect(video()?.getAttribute('src')).toBe('/examples/effects/compression/9.mp4')
+    expect(slider.value).toBe('8')
+    expect(selected).not.toHaveBeenCalled()
+
+    fireEvent.pointerOut(slider, { pointerType: 'mouse' })
+    act(() => slider.focus())
+    advance()
+    expect(video()?.getAttribute('src')).toBe('/examples/effects/compression/8.mp4')
+    view.rerender(<Fixture compression={7} />)
+    expect(video()?.getAttribute('src')).toBe('/examples/effects/compression/7.mp4')
+  })
+
+  it('uses the current Motion lens background in the hover clip', () => {
+    const view = render(<Fixture />)
+    hover(screen.getByRole('button', { name: 'Motion lens' }))
+    advance()
+    expect(video()?.getAttribute('src')).toBe('/examples/effects/detents/motionExtraction-4.mp4')
+    view.rerender(<Fixture motionBlackBackground />)
+    expect(video()?.getAttribute('src')).toBe('/examples/effects/detents/motionExtraction-black-4.mp4')
   })
 
   it('does not bypass its delay on scroll, stops when clipped, and does not poll each frame', () => {

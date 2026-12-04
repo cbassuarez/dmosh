@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { MoshEffect } from '../mosh/datamosh'
-import { effectDemoDetent } from './effectControls'
+import { normalizeCodecCompression } from '../mosh/codecCompression'
+import { effectDemoDetent, type SliderDemo } from './effectControls'
 import './effectDemo.css'
 
-interface Target { anchor: HTMLElement; effect: MoshEffect; detent?: number }
+interface Target { anchor: HTMLElement; control: SliderDemo; detent?: number }
 interface Placement { left: number; top: number; width: number; height: number }
 interface Props {
   containerRef: RefObject<HTMLElement>
   effectValues: Readonly<Record<MoshEffect, number>>
+  compression: number
+  motionBlackBackground?: boolean
   disabled?: boolean
 }
 
@@ -83,17 +86,18 @@ function isDisabled(anchor: HTMLElement) {
 }
 
 function demoTarget(anchor: HTMLElement, clientX?: number): Target {
-  const effect = anchor.dataset.effectDemo as MoshEffect
+  const control = anchor.dataset.effectDemo as SliderDemo
   const input = anchor.querySelector<HTMLInputElement>('input[type="range"]')
-  if (!input || clientX === undefined) return { anchor, effect }
+  if (!input || clientX === undefined) return { anchor, control }
   const bounds = input.getBoundingClientRect()
   const progress = Math.max(0, Math.min(1, (clientX - bounds.left - THUMB_RADIUS) / Math.max(1, bounds.width - 2 * THUMB_RADIUS)))
   const value = Number(input.min) + progress * (Number(input.max) - Number(input.min))
-  return { anchor, effect, detent: effectDemoDetent(effect, value) }
+  const detent = control === 'compression' ? normalizeCodecCompression(value) : effectDemoDetent(control, value)
+  return { anchor, control, detent }
 }
 
 /** One demo for the focused or hovered effect, or the labeled detent under the pointer. */
-export default function EffectDemo({ containerRef, effectValues, disabled = false }: Props) {
+export default function EffectDemo({ containerRef, effectValues, compression, motionBlackBackground = false, disabled = false }: Props) {
   const hovered = useRef<Target | null>(null)
   const focused = useRef<Target | null>(null)
   const suppressed = useRef(new Set<HTMLElement>())
@@ -127,7 +131,7 @@ export default function EffectDemo({ containerRef, effectValues, disabled = fals
     const choose = () => {
       const next = focused.current ?? hovered.current
       if (!next || denied.has(next.anchor) || document.hidden) { setTarget(null); return }
-      setTarget(current => current?.anchor === next.anchor && current.effect === next.effect && current.detent === next.detent ? current : next)
+      setTarget(current => current?.anchor === next.anchor && current.control === next.control && current.detent === next.detent ? current : next)
     }
     const pointerIn = (event: PointerEvent) => {
       if (event.pointerType === 'touch' || !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) return
@@ -226,10 +230,16 @@ export default function EffectDemo({ containerRef, effectValues, disabled = fals
   }, [containerRef, disabled, dismiss, target])
 
   if (disabled || !target || shown !== target || !placement) return null
-  const detent = target.detent ?? effectDemoDetent(target.effect, effectValues[target.effect])
-  const src = detent === undefined
-    ? `/examples/effects/${target.effect}-preview.mp4`
-    : `/examples/effects/detents/${target.effect}-${detent}.mp4`
+  const { control, detent: pointerDetent } = target
+  const detent = pointerDetent ?? (control === 'compression'
+    ? normalizeCodecCompression(compression)
+    : effectDemoDetent(control, effectValues[control]))
+  const variant = control === 'motionExtraction' && motionBlackBackground ? 'motionExtraction-black' : control
+  const src = control === 'compression'
+    ? `/examples/effects/compression/${detent}.mp4`
+    : detent === undefined
+      ? `/examples/effects/${control}-preview.mp4`
+      : `/examples/effects/detents/${variant}-${detent}.mp4`
   return createPortal(<div data-effect-demo-popup aria-hidden="true" className="effect-demo" style={placement}>
     <DemoVideo key={src} src={src} reducedMotion={reducedMotion} onError={dismiss} />
   </div>, document.body)

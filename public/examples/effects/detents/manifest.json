@@ -1178,6 +1178,194 @@
       "fullDecode": true,
       "decodedSignature": "SHA256=fb1cc4c5af34a9eb6ce0ccd610310a2a8b6b27ec775572439d77ab859d111ec7",
       "adjacentSsim": 0.853282
+    },
+    {
+      "effect": "motionExtraction",
+      "value": 1,
+      "label": "1",
+      "options": {
+        "effect": "motionExtraction",
+        "intensity": 0,
+        "seed": 1836020584,
+        "maxDimension": 480,
+        "compression": 8,
+        "keepAudio": false,
+        "dropI": true,
+        "dropP": false
+      },
+      "start": 6.25,
+      "file": "/examples/effects/detents/motionExtraction-1.mp4",
+      "bytes": 136229,
+      "sha256": "7152ff96f85d3ce30aa384f67e0ebf11dd7cddf2bd3f9cc40ea92b69f9da2e62",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 77,
+      "duration": 3.208333,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=4042d2377e40561ccf09ddc0f7e48d7d4de67ba1a4fd078a87c811deb2aae5fe"
+    },
+    {
+      "effect": "motionExtraction",
+      "value": 2,
+      "label": "2",
+      "options": {
+        "effect": "motionExtraction",
+        "intensity": 0.09090909090909091,
+        "seed": 1836020584,
+        "maxDimension": 480,
+        "compression": 8,
+        "keepAudio": false,
+        "dropI": true,
+        "dropP": false
+      },
+      "start": 6.25,
+      "file": "/examples/effects/detents/motionExtraction-2.mp4",
+      "bytes": 178892,
+      "sha256": "b38d6b4df4ac1a79c5605dfcd29202d1c5613e4848608b69fce3e0db7cd0e1c8",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 77,
+      "duration": 3.208333,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=6568842e6659bafdc8f0f2da6968cf0518aa63f26947947f0c3ea00b3be5a05f",
+      "adjacentSsim": 0.911484
+    },
+    {
+      "effect": "motionExtraction",
+      "value": 4,
+      "label": "4",
+      "options": {
+        "effect": "motionExtraction",
+        "intensity": 0.2727272727272727,
+        "seed": 1836020584,
+        "maxDimension": 480,
+        "compression": 8,
+        "keepAudio": false,
+        "dropI": true,
+        "dropP": false
+      },
+      "start": 6.25,
+      "file": "/examples/effects/detents/motionExtraction-4.mp4",
+      "bytes": 224663,
+      "sha256": "6927efb5f370b87c18e49e447a1202bb088329e2420a983d0875ca3a4fe3672a",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 77,
+      "duration": 3.208333,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=91e412a3ffcd74d682b26bbc8d1cec1ab734bc7c51ec9af21ec3213a77d96a91",
+      "adjacentSsim": 0.865444
+    },
+    {
+      "effect": "motionExtraction",
+      "value": 8,
+      "label": "8",
+      "options": {
+        "effect": "motionExtraction",
+        "intensity": 0.6363636363636364,
+        "seed": 1836020584,
+        "maxDimension": 480,
+        "compression": 8,
+        "keepAudio": false,
+        "dropI": true,
+        "dropP": false
+      },
+      "start": 6.25,
+      "file": "/examples/effects/detents/motionExtraction-8.mp4",
+      "bytes": 251473,
+      "sha256": "720a48210504705e8370beeac3c996f6515fdef6f333b14654f41ce9d54a4ddf",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 77,
+      "duration": 3.208333,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=245b9897a0123a2a380c262ff0a061a128528e9b2f42ba82e427b07d9f7886a7",
+      "adjacentSsim": 0.813009
+    },
+    {
+      "effect": "motionExtraction",
+      "value": 12,
+      "label": "12",
+      "options": {
+        "effect": "motionExtraction",
+        "intensity": 1,
+        "seed": 1836020584,
+        "maxDimension": 480,
+        "compression": 8,
+        "keepAudio": false,
+        "dropI": true,
+        "dropP": false
+      },
+      "start": 6.25,
+      "file": "/examples/effects/detents/motionExtraction-12.mp4",
+      "bytes": 250556,
+      "sha256": "a6fdd698df346af25c8fa898be5893847f36a7aa8028bceb1f5e46a52bf9cbbe",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 77,
+      "duration": 3.208333,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=c17d93c8476bf14c62345b41553efc145e8d50fd6f8516e5ba1d33ac7e287350",
+      "adjacentSsim": 0.823759
     }
-  ]
+  ],
+  "effectRenderers": {
+    "motionExtraction": {
+      "browser": "149.0.7827.55",
+      "engineSourceSHA256": {
+        "datamosh.ts": "0196c67697db8cc5a11d380a55c9f5779138316348cb6040356ee83c3cd84892",
+        "ops.ts": "21e595c95028fe01bceef44a8ac56deb6ab297d35a3bfe3e0bbb0e05e46c34e3",
+        "avi.ts": "c9464f85937adbbe87d7a37e445db02bd2c782fef1a49dc90a02658b59437b30",
+        "webcodecs.ts": "fb735e6895718857821aba2deb6961a4a168144dc61dd764623691261e265ff7",
+        "mediaPreparation.ts": "78975e029b4aa73775a245fda1360b7865a439d603e81d98705168a518f8f3e2",
+        "ffmpeg.ts": "e610eba487cde74efebde741908b72ddbe59b6c4a27d0247cf9d12e761e01f78",
+        "processQueue.ts": "fe4661f7adb26baabbbf9938996f8de80420661e5791576dc834762d1d36dc99",
+        "backend.ts": "b4f7094a88a94a4c21b2e460e9def01214cf8bcb7e113b2638fc6a214efe3383",
+        "codecCompression.ts": "dcae0578dd798d34f2d174c91b20c7040c83bb46cc0020da21a0d6631641d930",
+        "selectionComposite.ts": "52d444e10f0f98e9360b4f44a6fa59f36c95ff3eb82ddaf1842db61ee18f37be",
+        "selection.ts": "7e245b517d9f34d48b2141bae956c440b315256867988076265546d1d3162a50",
+        "renderArtifacts.ts": "b929c53c4a2e1e249da019350273450fee9894491b2bd8c62773b4da6d1f1d6b",
+        "frameTimeline.ts": "cdde1285633b1aaea05b1a2b90fbb62e88ebdefabe2d55ead2ff2d34097f0166",
+        "sectionTiming.ts": "8873dbd86a48c2e15e1a0fcae4ef23a2be931c60f093508a4dea34d889fbbede",
+        "motionExtraction.ts": "554f451aa223cc89c6bd082fdd486341e4a78c9aafbc2a8f368e642b2ad3feaf"
+      },
+      "sourceSHA256": "5e3c299ab1964253c547cf2ddb2b1af0638554d8440f17356a42004c76b5bb50",
+      "effectControlsSHA256": "168febc8e98e3526e58d6a640286bd1b48ca2a4c9c8ea6e8e9e0015c2dc027ae"
+    }
+  }
 }

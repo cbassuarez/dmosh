@@ -7,7 +7,7 @@ import DetentedSlider from './DetentedSlider'
 import { DEFAULT_EFFECT_VALUES, getEffectControl } from './effectControls'
 
 afterEach(cleanup)
-const effects: MoshEffect[] = ['bloom', 'bloomBurst', 'stutter', 'shuffle', 'flow', 'transition']
+const effects: MoshEffect[] = ['bloom', 'bloomBurst', 'stutter', 'shuffle', 'flow', 'transition', 'motionExtraction']
 
 describe('effect unit sliders', () => {
   it.each(effects)('%s exposes native actual-unit bounds, steps and visible detents', (effect) => {

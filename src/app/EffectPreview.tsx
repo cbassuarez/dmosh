@@ -15,6 +15,7 @@ interface Props {
   effect: MoshEffect
   intensity: number
   compression?: number
+  motionBlackBackground?: boolean
   range?: Range
   frameRange?: FrameInterval
   trimToFrameRange?: boolean
@@ -69,6 +70,7 @@ export default function EffectPreview({
   effect,
   intensity,
   compression,
+  motionBlackBackground,
   range,
   frameRange,
   trimToFrameRange,
@@ -101,7 +103,7 @@ export default function EffectPreview({
   const job = useMemo<PreviewJob | null>(() => {
     if (effect === 'transition' && !clipB) return null
     const options: MoshOptions = {
-      effect, intensity, compression, seed, maxDimension: PREVIEW_MAX_DIMENSION,
+      effect, intensity, compression, motionBlackBackground, seed, maxDimension: PREVIEW_MAX_DIMENSION,
       keepAudio: false, preview: true,
       range: effect === 'transition' || !range ? undefined : { ...range },
       frameRange: effect === 'transition' || !frameRange ? undefined : { ...frameRange },
@@ -116,7 +118,7 @@ export default function EffectPreview({
       options,
       sourceStart: sectionStart ?? options.trim?.start,
     }
-  }, [clipA, clipB, compression, dropI, dropP, effect, intensity, range, frameRange, trimToFrameRange, sectionStart, mask, repeat, seed, trim])
+  }, [clipA, clipB, compression, motionBlackBackground, dropI, dropP, effect, intensity, range, frameRange, trimToFrameRange, sectionStart, mask, repeat, seed, trim])
   const currentJob = useRef(job)
   currentJob.current = job
 

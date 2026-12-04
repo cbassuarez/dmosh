@@ -28,6 +28,9 @@ pub struct MoshOptions {
     /// original amount-linked encoding used by legacy API callers.
     #[serde(default)]
     pub compression: Option<f32>,
+    /// Grade signed Motion lens differences against black.
+    #[serde(default)]
+    pub motion_black_background: bool,
     #[serde(default = "default_max_dim")]
     pub max_dimension: u32,
     #[serde(default)]
@@ -350,12 +353,17 @@ fn transform_frame_runs(chunks: &[Chunk], opts: &MoshOptions) -> Vec<Chunk> {
     out
 }
 
-fn frame_is_affected(index: usize, count: usize, opts: &MoshOptions) -> bool {
-    if let Some(interval) = &opts.frame_range {
+fn frame_is_affected(
+    index: usize,
+    count: usize,
+    interval: Option<&FrameInterval>,
+    legacy_range: Option<(f32, f32)>,
+) -> bool {
+    if let Some(interval) = interval {
         let inside = index >= interval.start && index < interval.out;
         return if interval.invert { !inside } else { inside };
     }
-    match opts.range {
+    match legacy_range {
         Some((start, end)) => {
             index >= ((start * count as f32).round() as usize).min(count)
                 && index < ((end * count as f32).round() as usize).min(count)
@@ -420,6 +428,10 @@ fn default_true() -> bool {
 
 fn clamp01(x: f32) -> f32 {
     x.max(0.0).min(1.0)
+}
+
+fn motion_frame_offset(intensity: f32) -> u32 {
+    1 + (clamp01(intensity) * 11.0).round() as u32
 }
 fn gop_for(effect: &str) -> u32 {
     if effect == "transition" {
@@ -529,12 +541,20 @@ struct PreparedAvi {
     clock: Option<section::SourceClock>,
 }
 
+#[derive(Clone, Copy)]
+enum AviEncoding {
+    Mpeg4 { gop: u32, qscale: u32 },
+    MotionExtraction {
+        offset: u32,
+        black_background: bool,
+    },
+}
+
 fn transcode_to_chunks(
     input: &Path,
     out_avi: &Path,
     vfilter: &str,
-    gop: u32,
-    qscale: u32,
+    encoding: AviEncoding,
     trim: Option<Trim>,
     exact_frames: bool,
 ) -> Result<PreparedAvi, String> {
@@ -553,24 +573,61 @@ fn transcode_to_chunks(
         filter
     };
     let mut args = section_input_args(input, trim);
-    if exact_frames {
-        args.extend(["-map".into(), "0:v:0".into()]);
+    args.push("-an".into());
+    match encoding {
+        AviEncoding::Mpeg4 { gop, qscale } => {
+            if exact_frames {
+                args.extend(["-map".into(), "0:v:0".into()]);
+            }
+            args.extend([
+                "-vf".into(),
+                filter,
+                "-c:v".into(),
+                "mpeg4".into(),
+                "-vtag".into(),
+                "xvid".into(),
+                "-qscale:v".into(),
+                qscale.to_string(),
+                "-g".into(),
+                gop.to_string(),
+                "-bf".into(),
+                "0".into(),
+            ]);
+        }
+        AviEncoding::MotionExtraction {
+            offset,
+            black_background,
+        } => {
+            // Frame zero fills the missing history. The ordinal clock keeps
+            // blending in decoded-frame order, even for variable-rate input.
+            let mut graph = format!(
+                "[0:v:0]{filter},format=yuv420p,split[now][history];\
+                 [history]loop=loop={offset}:size=1:start=0,{}[delayed];\
+                 [now][delayed]blend=c0_expr='126+(A-B)/2':c1_expr='128+(A-B)/2':c2_expr='128+(A-B)/2':shortest=1[delta]",
+                section::ORDINAL_CLOCK,
+            );
+            let output = if black_background {
+                // Share the signed YUV grade with the browser's FFmpeg graph.
+                graph.push(';');
+                graph.push_str(include_str!("mosh/motion_black.ffgraph").trim());
+                "[motion]"
+            } else {
+                "[delta]"
+            };
+            args.extend([
+                "-filter_complex".into(),
+                graph,
+                "-map".into(),
+                output.into(),
+                "-c:v".into(),
+                "ffv1".into(),
+                "-g".into(),
+                "1".into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+            ]);
+        }
     }
-    args.extend([
-        "-an".into(),
-        "-vf".into(),
-        filter,
-        "-c:v".into(),
-        "mpeg4".into(),
-        "-vtag".into(),
-        "xvid".into(),
-        "-qscale:v".into(),
-        qscale.to_string(),
-        "-g".into(),
-        gop.to_string(),
-        "-bf".into(),
-        "0".into(),
-    ]);
     if exact_frames {
         args.extend(section::ORDINAL_ARGS.map(str::to_owned));
     }
@@ -695,6 +752,7 @@ fn prepare_selection(
     prepared: &PreparedAvi,
     output: &[Chunk],
     opts: &MoshOptions,
+    interval: Option<&FrameInterval>,
     trim: Option<Trim>,
 ) -> Result<SelectionInputs, String> {
     let original = &prepared.parsed;
@@ -718,13 +776,13 @@ fn prepare_selection(
         );
     }
     let preroll = if opts.trim_to_frame_range {
-        opts.frame_range.as_ref().map_or(0, |interval| interval.start)
+        interval.map_or(0, |interval| interval.start)
     } else {
         0
     };
     let origins = output_origins(&original.chunks, &output[preroll..])?;
     let clock = prepared.clock.as_ref()
-        .zip(opts.frame_range.as_ref())
+        .zip(interval)
         .map(|(clock, interval)| clock.output(dir, &origins, interval, opts.trim_to_frame_range))
         .transpose()?;
     let clean_path = dir.join("clean-output.avi");
@@ -735,11 +793,11 @@ fn prepare_selection(
     std::fs::write(&clean_path, write_avi(&clean.head, &clean_chunks))
         .map_err(|error| error.to_string())?;
     let alpha_path = dir.join("selection-mask.raw");
-    if opts.frame_range.is_some() || opts.mask.is_some() {
+    if interval.is_some() || opts.mask.is_some() {
         let mut alpha =
             BufWriter::new(std::fs::File::create(&alpha_path).map_err(|error| error.to_string())?);
         for index in &origins {
-            let pixels = if frame_is_affected(*index, original.chunks.len(), opts) {
+            let pixels = if frame_is_affected(*index, original.chunks.len(), interval, opts.range) {
                 rasterize_mask(opts.mask.as_ref(), layout.width, layout.height, *index)?
             } else {
                 vec![0; layout.width * layout.height]
@@ -1047,8 +1105,18 @@ pub fn mosh(
 
     let dir = unique_workdir()?;
     let out = dir.join("out.mp4");
-    let gop = gop_for(&opts.effect);
-    let qscale = qscale_for(opts.intensity, opts.compression);
+    let motion_extraction = opts.effect == "motionExtraction";
+    let encoding = if motion_extraction {
+        AviEncoding::MotionExtraction {
+            offset: motion_frame_offset(opts.intensity),
+            black_background: opts.motion_black_background,
+        }
+    } else {
+        AviEncoding::Mpeg4 {
+            gop: gop_for(&opts.effect),
+            qscale: qscale_for(opts.intensity, opts.compression),
+        }
+    };
     let targets = DropTargets {
         i: opts.drop_i,
         p: opts.drop_p,
@@ -1062,9 +1130,9 @@ pub fn mosh(
         let h = (((opts.max_dimension as f32 * 9.0 / 16.0) / 2.0).round() as u32) * 2;
         let vf = normalize_filter(w, h);
         progress(0.05, "transcoding clip A");
-        let a = transcode_to_chunks(&inputs[0], &dir.join("a.avi"), &vf, gop, qscale, None, false)?;
+        let a = transcode_to_chunks(&inputs[0], &dir.join("a.avi"), &vf, encoding, None, false)?;
         progress(0.4, "transcoding clip B");
-        let b = transcode_to_chunks(&inputs[1], &dir.join("b.avi"), &vf, gop, qscale, None, false)?;
+        let b = transcode_to_chunks(&inputs[1], &dir.join("b.avi"), &vf, encoding, None, false)?;
         progress(0.8, "moshing");
         let output_chunks = transition(&a.parsed.chunks, &b.parsed.chunks, targets, opts.intensity);
         let moshed = write_avi(&a.parsed.head, &output_chunks);
@@ -1100,28 +1168,37 @@ pub fn mosh(
         &inputs[0],
         &dir.join("work.avi"),
         &fit_filter(opts.max_dimension),
-        gop,
-        qscale,
+        encoding,
         trim,
-        opts.frame_range.is_some(),
+        opts.frame_range.is_some() || motion_extraction,
     )?;
     if parsed.clock.as_ref().is_some_and(|clock| clock.count() != parsed.parsed.chunks.len()) {
         return Err("prepared frames do not match the decoded source timestamps".into());
     }
-    validate_frame_interval(opts.frame_range.as_ref(), parsed.parsed.chunks.len())?;
-    validate_mask(opts.mask.as_ref(), parsed.parsed.chunks.len())?;
+    let frame_count = parsed.parsed.chunks.len();
+    let full_source = FrameInterval {
+        start: 0,
+        out: frame_count,
+        invert: false,
+    };
+    let interval = opts
+        .frame_range
+        .as_ref()
+        .or(motion_extraction.then_some(&full_source));
+    validate_frame_interval(interval, frame_count)?;
+    validate_mask(opts.mask.as_ref(), frame_count)?;
     progress(0.55, "moshing");
     let moshed_chunks = transform_frame_runs(&parsed.parsed.chunks, opts);
     let moshed = write_avi(&parsed.parsed.head, &moshed_chunks);
     let m = dir.join("m.avi");
     std::fs::write(&m, &moshed).map_err(|e| e.to_string())?;
     progress(0.6, "encoding");
-    if opts.frame_range.is_some() || opts.mask.is_some() || opts.comparison {
+    if interval.is_some() || opts.mask.is_some() || opts.comparison {
         progress(0.6, "preparing clean selection");
         let selection =
-            prepare_selection(&inputs[0], &dir, &parsed, &moshed_chunks, opts, trim)?;
+            prepare_selection(&inputs[0], &dir, &parsed, &moshed_chunks, opts, interval, trim)?;
         progress(0.75, "compositing selection");
-        if opts.frame_range.is_some() || opts.mask.is_some() {
+        if interval.is_some() || opts.mask.is_some() {
             encode_selection_to_mp4(
                 &m,
                 &out,
@@ -1191,6 +1268,7 @@ mod tests {
             effect: effect.into(),
             intensity: 0.7,
             compression: None,
+            motion_black_background: false,
             max_dimension: 160,
             keep_audio,
             seed: default_seed(),
@@ -1238,8 +1316,8 @@ mod tests {
             inverted,
             vec![0, 1, 1, 1, 1, 2, 3, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7]
         );
-        assert!(!frame_is_affected(2, 8, &opts));
-        assert!(frame_is_affected(5, 8, &opts));
+        assert!(!frame_is_affected(2, 8, opts.frame_range.as_ref(), opts.range));
+        assert!(frame_is_affected(5, 8, opts.frame_range.as_ref(), opts.range));
         opts.frame_range = Some(FrameInterval {
             start: 2,
             out: 5,
@@ -1429,6 +1507,192 @@ mod tests {
         ])
         .unwrap();
         input
+    }
+
+    #[test]
+    fn motion_extraction_keeps_vfr_and_uses_source_history_before_a_trim() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let input = dir.0.join("graded-vfr.mp4");
+        ff(&[
+            "-f",
+            "lavfi",
+            "-i",
+            concat!(
+                "nullsrc=size=112x24:rate=25:d=0.36,geq=",
+                "lum='if(lt(X,16),36,if(lt(X,32),36+2*N,if(lt(X,64),36,",
+                "if(lt(X,80),if(lt(N,6),36+16*N,180-16*N),if(lt(X,96),36+16*N,172-16*N)))))':",
+                "cb='if(between(X,16,23),32+3*N,if(between(X,24,39),32+24*N,32))':",
+                "cr='if(between(X,16,23),210-N,if(between(X,24,39),210-18*N,210))'",
+            ),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=0.36",
+            "-vf",
+            "select='not(eq(mod(n,3),1))'",
+            "-fps_mode",
+            "vfr",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "0",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            &input.to_string_lossy(),
+        ])
+        .unwrap();
+        let decode = |path: &Path| {
+            let output = Command::new(ffmpeg_bin())
+                .args([
+                    "-v", "error", "-i", &path.to_string_lossy(), "-an", "-fps_mode",
+                    "passthrough", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let width = 112;
+            let y_size = width * 24;
+            let chroma_size = y_size / 4;
+            let frame_size = y_size + 2 * chroma_size;
+            assert_eq!(output.stdout.len() % frame_size, 0);
+            output
+                .stdout
+                .chunks_exact(frame_size)
+                .map(|chunk| {
+                    // Static, gentle neutral drift, weak/strong chroma, combined
+                    // luma and chroma, pure positive luma, pure negative luma.
+                    [8, 24, 40, 56, 72, 88, 104].map(|x| {
+                        let chroma = (width / 2) * 6 + x / 2;
+                        [
+                            chunk[width * 12 + x],
+                            chunk[y_size + chroma],
+                            chunk[y_size + chroma_size + chroma],
+                        ]
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let close = |actual: [u8; 3], expected: [u8; 3]| {
+            assert!(
+                actual.iter().zip(expected).all(|(sample, target)| sample.abs_diff(target) <= 3),
+                "expected {expected:?}, got {actual:?}"
+            );
+        };
+
+        let mut opts = options("motionExtraction", true);
+        opts.intensity = 3.0 / 11.0;
+        opts.motion_black_background = true;
+        assert_eq!(motion_frame_offset(opts.intensity), 4);
+        assert_eq!(motion_frame_offset(0.0), 1);
+        assert_eq!(motion_frame_offset(1.0), 12);
+        let output = mosh(&[input.clone()], &opts, &|_, _| {}).unwrap();
+        let (_, has_audio, duration) = source_streams(&output, true).unwrap();
+        assert!(has_audio);
+        assert!((duration.unwrap() - 0.36).abs() < 0.00001);
+        let decoded = ff_log(
+            &[
+                "-i", &output.to_string_lossy(), "-an", "-vf",
+                "showinfo=checksum=0", "-f", "null", "-",
+            ],
+            "info",
+        ).unwrap();
+        let timestamps: Vec<f64> = decoded
+            .lines()
+            .filter(|line| line.contains("Parsed_showinfo_"))
+            .filter_map(|line| line.split_once(" pts_time:"))
+            .map(|(_, fields)| fields.split_whitespace().next().unwrap().parse().unwrap())
+            .collect();
+        let expected_timestamps = [0.0, 0.08, 0.12, 0.20, 0.24, 0.32];
+        assert_eq!(timestamps.len(), expected_timestamps.len());
+        for (actual, expected) in timestamps.iter().zip(expected_timestamps) {
+            assert!((actual - expected).abs() < 0.00001, "expected {expected}, got {actual}");
+        }
+        let black = decode(&output);
+        assert_eq!(black.len(), 6);
+        for first_frame_patch in black[0] {
+            close(first_frame_patch, [16, 128, 128]);
+        }
+        close(black[2][0], [16, 128, 128]);
+        let [gentle_luma, _, _] = black[5][1];
+        assert!(gentle_luma <= 30, "weak neutral drift was too bright: {gentle_luma}");
+        remove_result(&output);
+
+        opts.motion_black_background = false;
+        let output = mosh(&[input.clone()], &opts, &|_, _| {}).unwrap();
+        let gray = decode(&output);
+        assert_eq!(gray.len(), 6);
+        close(gray[0][4], [126, 128, 128]);
+        close(gray[2][0], [126, 128, 128]);
+        close(gray[5][1], [132, 128, 128]);
+        close(gray[2][3], [126, 164, 101]);
+        close(gray[2][4], [150, 164, 101]);
+        for patch in [3, 4] {
+            let [y, u, v] = black[2][patch];
+            let [_, gu, gv] = gray[2][patch];
+            assert!(
+                y >= 50 && u.abs_diff(gu) <= 3 && v.abs_diff(gv) <= 3,
+                "strong motion lost color: black {:?}, gray {:?}", black[2][patch], gray[2][patch]
+            );
+        }
+        let [weak_y, weak_u, weak_v] = black[2][2];
+        assert!(
+            (19..35).contains(&weak_y)
+                && weak_u.abs_diff(128) < gray[2][2][1].abs_diff(128)
+                && weak_v.abs_diff(128) <= gray[2][2][2].abs_diff(128) + 1,
+            "weak chroma should fade rather than cross a hard key: {:?}", black[2][2]
+        );
+        let [positive, pu, pv] = black[2][5];
+        let [negative, nu, nv] = black[2][6];
+        assert!(
+            negative >= 32 && positive > negative + 8,
+            "positive and negative luma should remain visible and distinct: {positive}, {negative}"
+        );
+        assert!(gray[2][5][0] > 126 && gray[2][6][0] < 126);
+        close([16, pu, pv], [16, 128, 128]);
+        close([16, nu, nv], [16, 128, 128]);
+        let [_, capped_u, capped_v] = black[5][3];
+        let [_, source_u, source_v] = gray[5][3];
+        assert!(128 < capped_u && capped_u < source_u);
+        assert!(source_v < capped_v && capped_v < 128);
+        let chroma_slope = |u: u8, v: u8| f32::from(128 - v) / f32::from(u - 128);
+        assert!((chroma_slope(capped_u, capped_v) - chroma_slope(source_u, source_v)).abs() < 0.08);
+        remove_result(&output);
+
+        opts.motion_black_background = true;
+        opts.frame_range = Some(FrameInterval {
+            start: 2,
+            out: 3,
+            invert: false,
+        });
+        opts.trim_to_frame_range = true;
+        opts.comparison = true;
+        opts.mask = Some(EffectMask::Rectangle {
+            points: vec![MaskPoint { x: 0.0, y: 0.0 }, MaskPoint { x: 0.6, y: 1.0 }],
+            invert: false,
+        });
+        let output = mosh(&[input], &opts, &|_, _| {}).unwrap();
+        let (_, has_audio, duration) = source_streams(&output, true).unwrap();
+        assert!(has_audio);
+        assert!((duration.unwrap() - 0.08).abs() < 0.00001);
+        let frames = decode(&output);
+        let clean = decode(&output.with_file_name("clean-reference.mp4"));
+        assert_eq!(frames.len(), 1);
+        assert_eq!(clean.len(), 1);
+        close(frames[0][0], [16, 128, 128]);
+        close(frames[0][3], black[2][3]);
+        close(frames[0][4], [84, 104, 156]);
+        close(clean[0][0], [36, 32, 210]);
+        close(clean[0][4], [84, 104, 156]);
+        remove_result(&output);
     }
 
     #[test]

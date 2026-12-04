@@ -1,6 +1,8 @@
 // Reproduce the eight real-engine flower examples without uploading footage.
 // node scripts/make-effect-gallery.mjs /absolute/path/IMG_0456.MOV
 // Append --detents to render only the editor's labeled hover previews.
+// Append --compression to render the codec compression hover previews.
+// Append --motion-black to render the black-background Motion lens previews.
 // Optional DMOSH_GALLERY_SDR, DMOSH_GALLERY_WORK, DMOSH_GALLERY_CHROMIUM,
 // DMOSH_GALLERY_OUTPUT, DMOSH_GALLERY_PORT. Uses installed Vite/Playwright/ffmpeg.
 import assert from 'node:assert/strict'
@@ -14,12 +16,19 @@ import { createServer } from 'vite'
 import { chromium } from '@playwright/test'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-assert(process.argv[2], 'Usage: make-effect-gallery.mjs <authorized original IMG_0456.MOV> [--detents]')
+assert(process.argv[2], 'Usage: make-effect-gallery.mjs <authorized original IMG_0456.MOV> [--detents | --compression | --motion-black]')
 const raw = resolve(process.argv[2])
-const detentsOnly = process.argv.includes('--detents')
+const modes = process.argv.slice(3).filter(arg => ['--detents', '--compression', '--motion-black'].includes(arg))
+assert(modes.length <= 1, 'Choose one set of hover previews to render.')
+const blackMotionOnly = modes[0] === '--motion-black'
+const detentsOnly = modes[0] === '--detents' || blackMotionOnly
+const compressionOnly = modes[0] === '--compression'
+const needsTransitionClips = !compressionOnly && !blackMotionOnly
+const detentEffects = ['flow', 'transition', 'bloomBurst', 'bloom', 'stutter', 'shuffle', 'motionExtraction']
 const work = process.env.DMOSH_GALLERY_WORK ? resolve(process.env.DMOSH_GALLERY_WORK) : await mkdtemp(join(tmpdir(), 'dmosh-effect-gallery-'))
 const publicPath = '/examples/effects'
-const out = resolve(process.env.DMOSH_GALLERY_OUTPUT || join(root, 'public', publicPath, detentsOnly ? 'detents' : ''))
+const outputGroup = compressionOnly ? 'compression' : detentsOnly ? 'detents' : ''
+const out = resolve(process.env.DMOSH_GALLERY_OUTPUT || join(root, 'public', publicPath, outputGroup))
 await mkdir(work, { recursive: true }); await mkdir(out, { recursive: true })
 const fps = 24, seed = 0x6d6f7368
 const source = join(work, 'source.mp4'), clipA = join(work, 'transition-a.mp4'), clipB = join(work, 'transition-b.mp4')
@@ -61,26 +70,33 @@ assert.equal(Number(video(sdrInfo).nb_read_frames), 250)
 ff(['-i', sdr, '-map', '0:v:0', '-vf', 'scale=640:360,setsar=1,setpts=N/(24*TB)', '-frames:v', '250', '-r', '24', '-an', '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'medium', '-crf', '18', '-bf', '0', '-g', '48', '-pix_fmt', 'yuv420p', ...tags, '-video_track_timescale', '57600', '-map_metadata', '-1', '-movflags', '+faststart', source])
 // The later half first creates a visible editorial cut. Every original frame is
 // used exactly once across A+B. Engine-generated reference follows retained frames.
-for (const [path, start, end] of [[clipA, 125, 250], [clipB, 0, 125]]) ff(['-i', source, '-vf', `trim=start_frame=${start}:end_frame=${end},setpts=N/(24*TB)`, '-frames:v', '125', '-r', '24', '-an', '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'medium', '-crf', '18', '-bf', '0', '-g', '48', '-pix_fmt', 'yuv420p', ...tags, '-map_metadata', '-1', '-movflags', '+faststart', path])
-const selectedIDs = process.env.DMOSH_GALLERY_EFFECTS?.split(',').filter(Boolean)
-assert(!selectedIDs || selectedIDs.every(id => recipes.some(recipe => recipe.id === id)), 'Unknown effect filter.')
+if (needsTransitionClips) {
+  for (const [path, start, end] of [[clipA, 125, 250], [clipB, 0, 125]]) ff(['-i', source, '-vf', `trim=start_frame=${start}:end_frame=${end},setpts=N/(24*TB)`, '-frames:v', '125', '-r', '24', '-an', '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'medium', '-crf', '18', '-bf', '0', '-g', '48', '-pix_fmt', 'yuv420p', ...tags, '-map_metadata', '-1', '-movflags', '+faststart', path])
+}
+const selectedIDs = blackMotionOnly ? ['motionExtraction']
+  : compressionOnly ? undefined : process.env.DMOSH_GALLERY_EFFECTS?.split(',').filter(Boolean)
+const availableEffects = detentsOnly ? detentEffects : recipes.map(recipe => recipe.id)
+assert(!selectedIDs || selectedIDs.every(id => availableEffects.includes(id)), 'Unknown effect filter.')
 const sourceSHA256 = await hash(source)
 const engineFiles = ['datamosh.ts', 'ops.ts', 'avi.ts', 'webcodecs.ts', 'mediaPreparation.ts', 'ffmpeg.ts', 'processQueue.ts', 'backend.ts', 'codecCompression.ts', 'selectionComposite.ts', 'selection.ts', 'renderArtifacts.ts', 'frameTimeline.ts', 'sectionTiming.ts']
+if (detentsOnly || compressionOnly) engineFiles.push('motionExtraction.ts')
 const engineSourceSHA256 = Object.fromEntries(await Promise.all(engineFiles.map(async name => [name, await hash(join(root, 'src/mosh', name))])))
+if (blackMotionOnly) engineSourceSHA256['motion_black.ffgraph'] = await hash(join(root, 'crates/dmosh-core/src/mosh/motion_black.ffgraph'))
 const fingerprint = options => createHash('sha256').update(JSON.stringify({ options, sourceSHA256, engineSourceSHA256 })).digest('hex')
 let previousEffects = []
-if (selectedIDs) { try { previousEffects = JSON.parse(await readFile(join(out, 'manifest.json'), 'utf8')).effects.filter(effect => !selectedIDs.includes(effect.id)) } catch { /* A first partial run has no previous gallery. */ } }
+if (selectedIDs && !detentsOnly) { try { previousEffects = JSON.parse(await readFile(join(out, 'manifest.json'), 'utf8')).effects.filter(effect => !selectedIDs.includes(effect.id)) } catch { /* A first partial run has no previous gallery. */ } }
 const fsURL = path => `/@fs/${path}`
 await writeFile(join(work, 'index.html'), '<!doctype html><html><body><p>Local effect gallery renderer</p><script type="module" src="./engine.ts"></script></body></html>')
 await writeFile(join(work, 'engine.ts'), `
 import {processMoshQueued,queueMediaTask} from '/src/mosh/processQueue.ts';
 import {withFfmpegJob,getFFmpeg} from '/src/mosh/ffmpeg.ts';
 import {getEffectControl,toIntensity} from '/src/app/effectControls.ts';
+${compressionOnly ? "import {CODEC_COMPRESSION} from '/src/mosh/codecCompression.ts';\nimport {bloom} from '/src/mosh/ops.ts';" : ''}
 import {datamosh} from '/src/mosh/datamosh.ts';
 import {gpuDatamosh,isGpuMoshSupported} from '/src/mosh/webcodecs.ts';
 import {getRenderReference} from '/src/mosh/renderArtifacts.ts';
 import {parseAvi,frameType} from '/src/mosh/avi.ts';
-const paths=${JSON.stringify({ source: fsURL(source), a: fsURL(clipA), b: fsURL(clipB) })};
+const paths=${JSON.stringify({ source: fsURL(source), ...(needsTransitionClips ? { a: fsURL(clipA), b: fsURL(clipB) } : {}) })};
 const files={};for(const [name,path] of Object.entries(paths))files[name]=new File([await(await fetch(path)).blob()],name+'.mp4',{type:'video/mp4'});
 function peakMotionFrame(bytes) {
   const { chunks } = parseAvi(bytes);
@@ -102,22 +118,39 @@ const reference=getRenderReference(result);return {base64:await base64(result),r
 window.detentRecipes = ids => ids.flatMap(effect => (getEffectControl(effect)?.ticks ?? [])
   .filter(tick => tick.label !== undefined)
   .map(({ value, label }) => ({ effect, value, label, intensity: toIntensity(effect, value) })));
+${compressionOnly ? "window.compressionSettings = repetitions => ({ ...CODEC_COMPRESSION, intensity: toIntensity('bloom', repetitions) });" : ''}
 window.renderDetent = options => queueMediaTask(() => withFfmpegJob({}, async () => {
   const inputs = options.effect === 'transition' ? [files.a, files.b] : [files.source];
   const ff = await getFFmpeg();
   const originalRead = ff.readFile;
-  let peakFrame;
-  if (options.effect === 'bloomBurst') ff.readFile = async (...args) => {
+  const originalExec = ff.exec;
+  let peakFrame, qscale, frameMap;
+  if (${compressionOnly}) ff.exec = (args, ...rest) => {
+    const codec = args.indexOf('-c:v');
+    const scale = args.indexOf('-qscale:v');
+    if (args[codec + 1] === 'mpeg4' && scale !== -1) qscale = Number(args[scale + 1]);
+    return originalExec.call(ff, args, ...rest);
+  };
+  if (options.effect === 'bloomBurst' || ${compressionOnly}) ff.readFile = async (...args) => {
     const bytes = await originalRead.apply(ff, args);
-    if (args[0] === 'work.avi') peakFrame = peakMotionFrame(bytes).inputFrame;
+    if (args[0] === 'work.avi') {
+      if (${compressionOnly}) {
+        const { chunks } = parseAvi(bytes);
+        const sourceIndices = new Map(chunks.map((chunk, index) => [chunk, index]));
+        frameMap = bloom(chunks, options.intensity).map(chunk => sourceIndices.get(chunk));
+      } else peakFrame = peakMotionFrame(bytes).inputFrame;
+    }
     return bytes;
   };
   try {
     const blob = options.effect === 'flow'
       ? await gpuDatamosh(inputs[0], options)
       : await datamosh(inputs, options);
-    return { body: await base64(blob), peakFrame };
-  } finally { ff.readFile = originalRead; }
+    return { body: await base64(blob), peakFrame, qscale, frameMap };
+  } finally {
+    ff.readFile = originalRead;
+    ff.exec = originalExec;
+  }
 }));
 `)
 const server = await createServer({ root, configFile: false, cacheDir: join(work, 'vite-cache'), optimizeDeps: { exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'] }, server: { host: '127.0.0.1', port: Number(process.env.DMOSH_GALLERY_PORT || 5194), strictPort: true, hmr: false, fs: { allow: [root, work] } } })
@@ -140,19 +173,103 @@ async function describe(path, url) {
   return { file: url, bytes: (await stat(path)).size, sha256: await hash(path), width: v.width, height: v.height, frameRate: v.avg_frame_rate, frames: Number(v.nb_read_frames), duration: Number(v.duration ?? info.format.duration), color: color(v), fullDecode: true }
 }
 
+async function encodeHover(renderPath, name, start, duration, crf) {
+  const temp = join(work, name)
+  ff(['-ss', String(start), '-i', renderPath, '-t', String(duration), '-vf',
+    'scale=320:180,setsar=1,setpts=N/(24*TB),setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
+    '-r', '24', '-an', '-c:v', 'libx264', '-preset', 'medium', '-crf', String(crf), '-bf', '0', '-g', '24', '-pix_fmt', 'yuv420p', ...tags,
+    '-map_metadata', '-1', '-movflags', '+faststart', temp])
+  const asset = await describe(temp, `${publicPath}/${outputGroup}/${name}`)
+  assert.equal(asset.width, 320)
+  assert.equal(asset.height, 180)
+  assert.equal(asset.frameRate, '24/1')
+  assert(asset.duration > 1)
+  const decodedSignature = run('ffmpeg', ['-v', 'error', '-i', temp, '-map', '0:v:0', '-f', 'hash', '-hash', 'sha256', '-'])
+  return { temp, asset: { ...asset, decodedSignature } }
+}
+
+function adjacentSimilarity(previous, current) {
+  const result = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'info', '-i', previous, '-i', current, '-lavfi', '[0:v][1:v]ssim=shortest=1', '-f', 'null', '-'], { cwd: root, encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  const similarity = Number(result.stderr.match(/All:([0-9.]+)/)?.[1])
+  assert(similarity < 1, `${basename(current)}: no adjacent preview difference`)
+  return similarity
+}
+
+async function publishHover(temp, name) {
+  await copyFile(temp, join(out, `${name}.tmp`))
+  await rename(join(out, `${name}.tmp`), join(out, name))
+  await rm(temp)
+}
+
+async function renderCompression() {
+  const repetitions = 3
+  const { min, max, intensity } = await page.evaluate(value => window.compressionSettings(value), repetitions)
+  const previewStartFrame = 1 + 39 * repetitions
+  const previewFrames = 3 * fps
+  const crf = 23
+  const options = { effect: 'bloom', intensity, seed, maxDimension: 480, keepAudio: false }
+  const renderPath = join(work, 'compression-render.mp4')
+  const variants = []
+  let sourceFrames
+  try {
+    for (let value = min; value <= max; value++) {
+      const name = `${value}.mp4`
+      const { body, qscale, frameMap } = await page.evaluate(options => window.renderDetent(options), { ...options, compression: value })
+      assert.equal(qscale, value, 'Expected the configured qscale in the MPEG-4 encode.')
+      const excerpt = frameMap.slice(previewStartFrame, previewStartFrame + previewFrames)
+      assert.equal(excerpt.length, previewFrames)
+      sourceFrames ??= excerpt
+      assert.deepEqual(excerpt, sourceFrames, 'Compression previews have to show the same source pictures.')
+      await writeFile(renderPath, Buffer.from(body, 'base64'))
+      const { temp, asset } = await encodeHover(renderPath, name, previewStartFrame / fps, previewFrames / fps, crf)
+      assert.equal(asset.frames, previewFrames)
+      assert(!variants.some(variant => variant.decodedSignature === asset.decodedSignature), `${name}: decoded frames match another compression setting`)
+      const adjacentSsim = variants.length ? adjacentSimilarity(join(out, `${value - 1}.mp4`), temp) : undefined
+      await publishHover(temp, name)
+      variants.push({ value, qscale, ...asset, ...(adjacentSsim !== undefined ? { adjacentSsim } : {}) })
+      console.log(`Compression ${value}: MPEG-4 qscale ${qscale}, ${asset.frames} frames, ${asset.bytes} bytes${adjacentSsim === undefined ? '' : `, adjacent SSIM ${adjacentSsim}`}`)
+    }
+    assert.deepEqual(errors, [])
+    assert(requests.every(request => request.method === 'GET'))
+    await writeFile(join(out, 'manifest.json'), JSON.stringify({
+      source: manifest.original,
+      sdrSHA256: manifest.normalization.intermediateSHA256,
+      sourceSHA256, engineSourceSHA256, browser: manifest.browser,
+      recipe: { ...options, repetitions },
+      excerpt: { outputStartFrame: previewStartFrame, frames: previewFrames, sourceStartFrame: sourceFrames[0], sourceEndFrame: sourceFrames.at(-1) + 1, playbackCrf: crf },
+      variants,
+    }, null, 2) + '\n')
+    console.log(`Rendered ${variants.length} compression previews, ${variants.reduce((sum, asset) => sum + asset.bytes, 0)} bytes`)
+  } finally { await rm(renderPath, { force: true }) }
+}
+
 async function renderDetents() {
-  const ids = ['flow', 'transition', 'bloomBurst', 'bloom', 'stutter', 'shuffle']
-  const settings = await page.evaluate(ids => window.detentRecipes(ids), selectedIDs ?? ids)
+  const settings = await page.evaluate(ids => window.detentRecipes(ids), selectedIDs ?? detentEffects)
   assert(settings.length, 'Choose at least one effect with a labeled detent.')
+  const manifestPath = join(out, blackMotionOnly ? 'motionExtraction-black-manifest.json' : 'manifest.json')
+  const previousManifest = selectedIDs && !blackMotionOnly
+    ? await readFile(manifestPath, 'utf8').then(JSON.parse, error => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })
+    : null
+  const sdrSHA256 = manifest.normalization.intermediateSHA256
+  if (previousManifest) {
+    assert.equal(previousManifest.source.sha256, manifest.original.sha256, 'Existing detents use different source footage.')
+    assert.equal(previousManifest.sdrSHA256, sdrSHA256, 'Existing detents use a different SDR source.')
+  }
   const variants = []
   let previous
+  const blackPlaybackCrf = 28
   const renderPath = join(work, 'detent-render.mp4')
   try {
     for (const setting of settings) {
       const { effect, value, intensity } = setting
-      const name = `${effect}-${value}.mp4`
+      const name = `${effect}${blackMotionOnly ? '-black' : ''}-${value}.mp4`
       const options = { effect, intensity, seed, maxDimension: 480, compression: 8, keepAudio: false, dropI: true, dropP: false }
       if (effect === 'stutter') options.repeat = 4
+      if (effect === 'motionExtraction') options.motionBlackBackground = blackMotionOnly
       // Brief feedback over clean lead-in and recovery keeps the flower visible.
       if (effect === 'flow') options.frameRange = { in: 96, out: 120 }
       const { body, peakFrame } = await page.evaluate(options => window.renderDetent(options), options)
@@ -161,44 +278,38 @@ async function renderDetents() {
       const start = effect === 'bloomBurst' ? Math.max(0, (peakFrame - 8) / fps)
         : effect === 'transition' ? (125 - 9) / fps
         : effect === 'flow' ? (options.frameRange.in - 12) / fps
-        : effect === 'bloom' ? (1 + 39 * value) / fps : effect === 'stutter' ? 2 : 2.5
+        : effect === 'bloom' ? (1 + 39 * value) / fps
+        : effect === 'motionExtraction' ? 6.25
+        : effect === 'stutter' ? 2 : 2.5
       // Show the full B segment so long removal windows expose later keyframe resets.
       const duration = effect === 'transition' ? 5.6 : effect === 'flow' ? 2.5 : 3.2
-      const temp = join(work, name)
-      ff(['-ss', String(start), '-i', renderPath, '-t', String(duration), '-vf',
-        'scale=320:180,setsar=1,setpts=N/(24*TB),setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
-        '-r', '24', '-an', '-c:v', 'libx264', '-preset', 'medium', '-crf', '25', '-bf', '0', '-g', '24', '-pix_fmt', 'yuv420p', ...tags,
-        '-map_metadata', '-1', '-movflags', '+faststart', temp])
-      const asset = await describe(temp, `${publicPath}/detents/${name}`)
-      assert.equal(asset.width, 320)
-      assert.equal(asset.height, 180)
-      assert.equal(asset.frameRate, '24/1')
-      assert(asset.duration > 1)
-      const decodedSignature = run('ffmpeg', ['-v', 'error', '-i', temp, '-map', '0:v:0', '-f', 'hash', '-hash', 'sha256', '-'])
-      assert(!variants.some(variant => variant.effect === effect && variant.decodedSignature === decodedSignature), `${name}: decoded frames match another detent`)
-      let adjacentSsim
-      if (previous?.effect === effect) {
-        const result = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'info', '-i', join(out, previous.name), '-i', temp, '-lavfi', '[0:v][1:v]ssim=shortest=1', '-f', 'null', '-'], { cwd: root, encoding: 'utf8' })
-        assert.equal(result.status, 0, result.stderr)
-        adjacentSsim = Number(result.stderr.match(/All:([0-9.]+)/)?.[1])
-        assert(adjacentSsim < 1, `${name}: no adjacent detent difference`)
-      }
-      await copyFile(temp, join(out, `${name}.tmp`))
-      await rename(join(out, `${name}.tmp`), join(out, name))
-      await rm(temp)
+      // Limit hover asset size without changing the effect render.
+      const playbackCrf = blackMotionOnly ? blackPlaybackCrf : effect === 'motionExtraction' ? 22 : 25
+      const { temp, asset } = await encodeHover(renderPath, name, start, duration, playbackCrf)
+      assert(!variants.some(variant => variant.effect === effect && variant.decodedSignature === asset.decodedSignature), `${name}: decoded frames match another detent`)
+      const adjacentSsim = previous?.effect === effect ? adjacentSimilarity(join(out, previous.name), temp) : undefined
+      await publishHover(temp, name)
       previous = { effect, name }
-      variants.push({ effect, value, label: setting.label, options, start, ...asset, decodedSignature, ...(adjacentSsim !== undefined ? { adjacentSsim } : {}) })
+      variants.push({ effect, value, label: setting.label, options, start, ...asset, ...(adjacentSsim !== undefined ? { adjacentSsim } : {}) })
       console.log(`${name}: ${asset.frames} frames, ${asset.bytes} bytes${adjacentSsim !== undefined ? `, adjacent SSIM ${adjacentSsim}` : ''}`)
     }
     assert.deepEqual(errors, [])
     assert(requests.every(request => request.method === 'GET'))
-    const previousVariants = selectedIDs
-      ? await readFile(join(out, 'manifest.json'), 'utf8').then(text => JSON.parse(text).variants.filter(variant => !selectedIDs.includes(variant.effect)), () => [])
-      : []
-    await writeFile(join(out, 'manifest.json'), JSON.stringify({
-      source: manifest.original, sdrSHA256: manifest.normalization.intermediateSHA256, browser: manifest.browser,
-      engineSourceSHA256, variants: [...previousVariants, ...variants],
-    }, null, 2) + '\n')
+    const renderer = {
+      browser: manifest.browser, engineSourceSHA256, sourceSHA256,
+      effectControlsSHA256: await hash(join(root, 'src/app/effectControls.ts')),
+    }
+    const previousVariants = previousManifest?.variants.filter(variant => !selectedIDs.includes(variant.effect)) ?? []
+    const combined = previousManifest ?? { source: manifest.original, sdrSHA256, ...renderer }
+    if (blackMotionOnly) combined.playbackCrf = blackPlaybackCrf
+    if (previousManifest) {
+      combined.effectRenderers = {
+        ...previousManifest.effectRenderers,
+        ...Object.fromEntries(selectedIDs.map(effect => [effect, renderer])),
+      }
+    }
+    combined.variants = [...previousVariants, ...variants]
+    await writeFile(manifestPath, JSON.stringify(combined, null, 2) + '\n')
     console.log(`Rendered ${variants.length} detents, ${variants.reduce((sum, asset) => sum + asset.bytes, 0)} bytes`)
   } finally { await rm(renderPath, { force: true }) }
 }
@@ -256,5 +367,5 @@ async function renderGallery() {
 try {
   await page.goto(`http://127.0.0.1:${server.config.server.port}${fsURL(join(work, 'index.html'))}`)
   await page.waitForFunction(() => window.ready, { timeout: 60000 })
-  await (detentsOnly ? renderDetents() : renderGallery())
+  await (compressionOnly ? renderCompression() : detentsOnly ? renderDetents() : renderGallery())
 } finally { await browser.close(); await server.close() }

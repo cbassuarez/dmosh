@@ -7,6 +7,7 @@ import { frameRuns, validateMask, type EffectMask, type FrameInterval } from './
 import { aviVideoLayout, COMPOSITE_FILES, prepareSelectionComposite, prepareTransitionReference, type CompositeInputs } from './selectionComposite'
 import { inspectFrameTimeline } from './frameTimeline'
 import { FRAME_ORDINAL_ARGS, FRAME_ORDINAL_FILTER, sectionTiming, sectionVideoArgs } from './sectionTiming'
+import { motionExtractionGraph, motionOffsetFrames } from './motionExtraction'
 import { attachComparisonNote, attachRenderReference } from './renderArtifacts'
 import {
   bloom,
@@ -33,11 +34,14 @@ export type MoshEffect =
   | 'reverse'
   | 'transition'
   | 'flow' // GPU optical-flow smear; routed to webcodecs.ts, not this wasm engine
+  | 'motionExtraction'
 
 export interface MoshOptions {
   effect: MoshEffect
   /** 0..1. Drives keyframe-drop probability, repeat density, or scramble amount. */
   intensity?: number
+  /** Grade the signed Motion lens differences against black. Defaults to gray. */
+  motionBlackBackground?: boolean
   /** MPEG-4 compression (integer qscale4..9), independent of effect amount. Omit for legacy amount-linked encoding. */
   compression?: number
   /** Cap the longest edge during transcode (keeps ffmpeg.wasm fast + in memory). */
@@ -87,6 +91,7 @@ const GOP: Record<MoshEffect, number> = {
   reverse: 9999,
   transition: 30,
   flow: 12, // unused (flow runs on the GPU engine), present to satisfy the map
+  motionExtraction: 1,
 }
 
 /** Explicit compression decouples the codec from effect amount; old callers retain their original encoding. */
@@ -127,9 +132,14 @@ async function transcodeToChunks(
   gop: number,
   qscale: number,
   onProgress?: (ratio: number) => void,
-  ordinalClock = false,
+  { ordinalClock = false, motionOffset, motionBlackBackground }: {
+    ordinalClock?: boolean
+    motionOffset?: number
+    motionBlackBackground?: boolean
+  } = {},
 ): Promise<{ head: Uint8Array; chunks: AviChunk[] }> {
   await ff.writeFile(inName, await fileBytes(file))
+  const filter = ordinalClock ? `${vfilter},${FRAME_ORDINAL_FILTER}` : vfilter
   // Lower quality (higher qscale) is what makes the mosh read: coarse residuals
   // let the motion vectors dominate so duplicated/redirected motion smears
   // instead of being corrected back. We deliberately avoid -mbd/-mv4/-trellis —
@@ -139,13 +149,17 @@ async function transcodeToChunks(
     [
       '-i', inName,
       '-an',
-      '-vf', ordinalClock ? `${vfilter},${FRAME_ORDINAL_FILTER}` : vfilter,
       ...(ordinalClock ? FRAME_ORDINAL_ARGS : []),
-      '-c:v', 'mpeg4',
-      '-vtag', 'xvid', // broad decoder compatibility for the moshed AVI
-      '-qscale:v', String(qscale),
-      '-g', String(gop),
-      '-bf', '0', // no B-frames — predictable P-frame behaviour
+      ...(motionOffset === undefined ? [
+        '-vf', filter, '-c:v', 'mpeg4',
+        '-vtag', 'xvid', // broad decoder compatibility for the moshed AVI
+        '-qscale:v', String(qscale),
+        '-g', String(gop),
+        '-bf', '0', // no B-frames — predictable P-frame behaviour
+      ] : [
+        '-filter_complex', motionExtractionGraph(filter, motionOffset, motionBlackBackground), '-map', '[motion]',
+        '-c:v', 'ffv1', '-level', '1', '-g', '1',
+      ]),
       outName,
     ],
     onProgress,
@@ -230,6 +244,8 @@ function applySingle(effect: MoshEffect, chunks: AviChunk[], p: ApplyParams): Av
       return sortByMotion(chunks)
     case 'reverse':
       return reverse(chunks)
+    case 'motionExtraction':
+      return chunks // Already composited during the lossless transcode.
     default:
       return chunks
   }
@@ -303,8 +319,11 @@ export async function datamosh(
   }
 
   const prepared = await prepareMoshSource(ff, inputs[0], maxDim, trim, (r, p) => onProgress?.(r * 0.35, p))
-  const timeline = options.frameRange ? await inspectFrameTimeline(prepared.file) : undefined
-  onProgress?.(0.35, 'Transcoding')
+  const extractingMotion = options.effect === 'motionExtraction'
+  const timeline = options.frameRange || extractingMotion ? await inspectFrameTimeline(prepared.file) : undefined
+  const interval = options.frameRange ?? (extractingMotion && timeline ? { in: 0, out: timeline.timestamps.length } : undefined)
+  const preparationPhase = extractingMotion ? 'Extracting motion' : 'Transcoding'
+  onProgress?.(0.35, preparationPhase)
   const { head, chunks } = await transcodeToChunks(
     ff,
     prepared.file,
@@ -313,14 +332,18 @@ export async function datamosh(
     fitVideoFilter(maxDim),
     gop,
     qscale,
-    (r) => onProgress?.(0.35 + r * 0.2, 'Transcoding'),
-    Boolean(timeline),
+    (r) => onProgress?.(0.35 + r * 0.2, preparationPhase),
+    {
+      ordinalClock: Boolean(timeline),
+      motionOffset: extractingMotion ? motionOffsetFrames(options.intensity) : undefined,
+      motionBlackBackground: options.motionBlackBackground,
+    },
   )
 
-  onProgress?.(0.55, 'Moshing')
+  onProgress?.(0.55, extractingMotion ? 'Preparing composite' : 'Moshing')
   if (timeline && timeline.timestamps.length !== chunks.length) throw new Error('Effect frames do not match the decoded source timestamps.')
   const transform = (cs: AviChunk[]) => applySingle(options.effect, cs, { intensity, seed, repeat: options.repeat })
-  const runs = options.frameRange ? frameRuns(chunks.length, options.frameRange, options.trimToFrameRange).map(run => {
+  const runs = interval ? frameRuns(chunks.length, interval, options.trimToFrameRange).map(run => {
     const source = chunks.slice(run.start, run.end)
     const frames = run.affected ? transform(source) : source
     return { ...run, frames, count: frames.length }
@@ -330,9 +353,9 @@ export async function datamosh(
   // prefix before compositing or writing the final file.
   const decodePrefix = runs?.[0].start ?? 0
   const moshed = writeAvi(head, [...chunks.slice(0, decodePrefix), ...output])
-  const composite = options.mask || options.frameRange || options.preview || options.comparison
+  const composite = options.mask || interval || options.preview || options.comparison
     ? await prepareSelectionComposite(ff, prepared.file, chunks, output, head, maxDim, prepared.color, {
-      mask: options.mask, interval: options.frameRange, decodePrefix,
+      mask: options.mask, interval, decodePrefix,
       timing: timeline && runs ? origins => sectionTiming(timeline, origins, runs) : undefined,
     })
     : undefined

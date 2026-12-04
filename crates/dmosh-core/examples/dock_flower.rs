@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         effect: "shuffle".into(),
         intensity: 0.65,
         compression: None,
+        motion_black_background: false,
         max_dimension: 512,
         keep_audio: false,
         seed: 0x6d6f_7368,

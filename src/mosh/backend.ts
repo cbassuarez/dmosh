@@ -48,9 +48,9 @@ let serverBackend: MoshBackend | null = null
 export const activeBackend: MoshBackend = {
   id: 'auto',
   process: async (inputs, options, onProgress, signal) => {
-    // Selections and their source-frame masks stay on the user's device even
-    // in installations that configured the optional legacy server backend.
-    if (serverUrl && !options.mask && !options.frameRange) {
+    // The optional legacy server handles only its original codec effects.
+    // Frame selections, masks and motion extraction run on the user's device.
+    if (serverUrl && options.effect !== 'motionExtraction' && !options.mask && !options.frameRange) {
       serverBackend ??= createServerBackend(serverUrl)
       return serverBackend.process(inputs, options, onProgress)
     }

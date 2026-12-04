@@ -1,0 +1,180 @@
+{
+  "source": {
+    "fileName": "IMG_0456.MOV",
+    "bytes": 27236129,
+    "sha256": "a24c7a451e03ea18c2f6ed6bed5eb93df2164db47599d4eedeab753ba4b4d4a0",
+    "frames": 250,
+    "nominalFrameRate": 24,
+    "probe": {
+      "duration": 10.4167,
+      "color": {
+        "color_primaries": "bt2020",
+        "color_transfer": "arib-std-b67",
+        "color_space": "bt2020nc",
+        "color_range": "tv"
+      }
+    }
+  },
+  "sdrSHA256": "a1a5e01df414d6c1e51f32457a83f5bd291a3f9b60930c34a845677b405aba45",
+  "sourceSHA256": "5e3c299ab1964253c547cf2ddb2b1af0638554d8440f17356a42004c76b5bb50",
+  "engineSourceSHA256": {
+    "datamosh.ts": "0196c67697db8cc5a11d380a55c9f5779138316348cb6040356ee83c3cd84892",
+    "ops.ts": "21e595c95028fe01bceef44a8ac56deb6ab297d35a3bfe3e0bbb0e05e46c34e3",
+    "avi.ts": "c9464f85937adbbe87d7a37e445db02bd2c782fef1a49dc90a02658b59437b30",
+    "webcodecs.ts": "fb735e6895718857821aba2deb6961a4a168144dc61dd764623691261e265ff7",
+    "mediaPreparation.ts": "78975e029b4aa73775a245fda1360b7865a439d603e81d98705168a518f8f3e2",
+    "ffmpeg.ts": "e610eba487cde74efebde741908b72ddbe59b6c4a27d0247cf9d12e761e01f78",
+    "processQueue.ts": "fe4661f7adb26baabbbf9938996f8de80420661e5791576dc834762d1d36dc99",
+    "backend.ts": "b4f7094a88a94a4c21b2e460e9def01214cf8bcb7e113b2638fc6a214efe3383",
+    "codecCompression.ts": "f422d2edb414d17c83589ea397834331e29362e8be605a753530e76a54348733",
+    "selectionComposite.ts": "52d444e10f0f98e9360b4f44a6fa59f36c95ff3eb82ddaf1842db61ee18f37be",
+    "selection.ts": "7e245b517d9f34d48b2141bae956c440b315256867988076265546d1d3162a50",
+    "renderArtifacts.ts": "b929c53c4a2e1e249da019350273450fee9894491b2bd8c62773b4da6d1f1d6b",
+    "frameTimeline.ts": "cdde1285633b1aaea05b1a2b90fbb62e88ebdefabe2d55ead2ff2d34097f0166",
+    "sectionTiming.ts": "8873dbd86a48c2e15e1a0fcae4ef23a2be931c60f093508a4dea34d889fbbede",
+    "motionExtraction.ts": "554f451aa223cc89c6bd082fdd486341e4a78c9aafbc2a8f368e642b2ad3feaf"
+  },
+  "browser": "149.0.7827.55",
+  "recipe": {
+    "effect": "bloom",
+    "intensity": 0.3333333333333333,
+    "seed": 1836020584,
+    "maxDimension": 480,
+    "keepAudio": false,
+    "repetitions": 3
+  },
+  "excerpt": {
+    "outputStartFrame": 118,
+    "frames": 72,
+    "sourceStartFrame": 40,
+    "sourceEndFrame": 64,
+    "playbackCrf": 23
+  },
+  "variants": [
+    {
+      "value": 4,
+      "qscale": 4,
+      "file": "/examples/effects/compression/4.mp4",
+      "bytes": 270219,
+      "sha256": "3bdc3456d9549d02744213cf95ff9ca94188f6a48954bb70e18391e412d5224c",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 72,
+      "duration": 3,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=6bc2573a4e777d147a3d44283f485f8f9e71b7a2e93319bcce753f226d5d4020"
+    },
+    {
+      "value": 5,
+      "qscale": 5,
+      "file": "/examples/effects/compression/5.mp4",
+      "bytes": 276558,
+      "sha256": "3c225f148c2e9957921d0bbbc7f4c91e6fb17964f90f7abed390f4b81ea1163f",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 72,
+      "duration": 3,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=4fd7af86f3c5ff6b843904b94ef78c1b7987a9c5b04c1fc87d719556909e1513",
+      "adjacentSsim": 0.79363
+    },
+    {
+      "value": 6,
+      "qscale": 6,
+      "file": "/examples/effects/compression/6.mp4",
+      "bytes": 268359,
+      "sha256": "7eaab0f02ed3bfacbb87c0a66ed0dbc60cb9eac538e8709e1e91ad61696af6e1",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 72,
+      "duration": 3,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=b353e957b9e68a5410a7c3d93230831d0c597b9a50b7a1a2650edc96b95d053a",
+      "adjacentSsim": 0.765313
+    },
+    {
+      "value": 7,
+      "qscale": 7,
+      "file": "/examples/effects/compression/7.mp4",
+      "bytes": 273691,
+      "sha256": "de191d0e6c4188ab9d607006c4d451850a4369a6415252e44dbbd910286cd8f0",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 72,
+      "duration": 3,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=ec6a36d643106f30646641a93502a81bcfb4980f96601272d4dea28e9a843a99",
+      "adjacentSsim": 0.746912
+    },
+    {
+      "value": 8,
+      "qscale": 8,
+      "file": "/examples/effects/compression/8.mp4",
+      "bytes": 266989,
+      "sha256": "703cc49fcf7bd79cacda2c9390a22d0535d6b25e92215351e887812cd52af9b0",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 72,
+      "duration": 3,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=31bcfcee5dcb0ee0b19fee1366ccb3b3d2c0b2fc645bf8bbd7eff96e9850eb25",
+      "adjacentSsim": 0.729673
+    },
+    {
+      "value": 9,
+      "qscale": 9,
+      "file": "/examples/effects/compression/9.mp4",
+      "bytes": 267092,
+      "sha256": "96bcf5798436e1ccf9d9ad2d0d8d48e16cc788657568ea6309e83c465cf4946e",
+      "width": 320,
+      "height": 180,
+      "frameRate": "24/1",
+      "frames": 72,
+      "duration": 3,
+      "color": {
+        "color_primaries": "bt709",
+        "color_transfer": "bt709",
+        "color_space": "bt709",
+        "color_range": "tv"
+      },
+      "fullDecode": true,
+      "decodedSignature": "SHA256=8ce744240c97a13fb193f4fd04ac725f04f50fdb0ae55ed4c6b69aced23853e2",
+      "adjacentSsim": 0.71818
+    }
+  ]
+}

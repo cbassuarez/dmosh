@@ -1,0 +1,12 @@
+[delta]setparams=range=limited,extractplanes=y+u+v[y][u][v];
+[u]split[ub][uc];
+[v]split[vb][vc];
+[ub][vb]lut2=c0='round(max(abs(x-128)*2.112,abs(y-128)*1.793))',split[m0][m1];
+[m0]scale=iw*2:ih*2:flags=bilinear:in_range=pc:out_range=pc,split[ml][ma];
+[y]split[yl][ya];
+[yl][ml]lut2=c0='st(0,(x-126)*255/219);st(1,clip((max(abs(ld(0)),0.85*y)-2)/11,0,1));st(2,min(y,112));st(3,lerp(1.15*abs(ld(0))+0.4*ld(0),1.2*ld(0),clip((y-7)/30,0,0.94)));round(16+ld(1)*ld(1)*(3-2*ld(1))*clip(11+min(112,3.8*y)+ld(3),ld(2),255-ld(2))*219/255)'[ly];
+[ya][ma]lut2=c0='st(0,clip((max(abs((x-126)*255/219),0.85*y)-2)/11,0,1));round(255*ld(0)*ld(0)*(3-2*ld(0)))',scale=iw/2:ih/2:flags=area:in_range=pc:out_range=pc[coverage];
+[coverage][m1]lut2=c0='round(x*min(1,112/max(y,1)))',split[au][av];
+[uc][au]lut2=c0='round(128+(x-128)*y/255)'[ou];
+[vc][av]lut2=c0='round(128+(x-128)*y/255)'[ov];
+[ly][ou][ov]mergeplanes=0x001020:format=yuv420p,setparams=range=limited[motion]
