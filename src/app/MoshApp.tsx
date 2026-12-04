@@ -25,6 +25,9 @@ import { useLatestRelease } from './useLatestRelease'
 import { useDesktopUpdates } from './useDesktopUpdates'
 import UpdateNotice from './UpdateNotice'
 import './gelControls.css'
+import { EmptyClipPanel, FilmGrid, MobileDock, MobileTopBar, RenderPanel, TakePanel, TuneHeader, VideoPickButton } from './MobileEditor'
+import { useMobileLayout, useUniformFit, type MobileTab } from './mobileLayout'
+import { effectValueText } from './effectControls'
 
 type Status = 'idle' | 'choosing' | 'working' | 'saving' | 'done' | 'error'
 type View = 'preview' | 'b' | 'output' | 'kept' | 'compare'
@@ -105,9 +108,9 @@ function flashGel(light: HTMLElement | null, outgoing = false) {
 
 /** Contact is visual only. The native button retains its normal activation
  * timing, including opening the save dialog directly inside a click. */
-function ExportKey({ disabled, busy, label, desktop, light, onActivate }: {
+function ExportKey({ disabled, busy, label, desktop, light, onActivate, compact = false }: {
   disabled: boolean; busy: boolean; label: string; desktop: boolean
-  light: React.RefObject<HTMLSpanElement>; onActivate: () => void
+  light: React.RefObject<HTMLSpanElement>; onActivate: () => void; compact?: boolean
 }) {
   const [phase, setPhase] = useState<'flush' | 'proud' | 'down'>('flush')
   const contact = useRef<{ source: string | number; start: number } | null>(null)
@@ -178,7 +181,7 @@ function ExportKey({ disabled, busy, label, desktop, light, onActivate }: {
         <span ref={light} className={`gel-symbol gel-symbol-on ${desktop ? 'gel-send' : 'gel-download'}`} />
         {busy && <LoaderCircle size={14} className="gel-export-spinner" />}
       </span>
-      <span>{label}{desktop && label === 'Export' && <span aria-hidden="true">…</span>}</span>
+      <span className={compact ? 'sr-only' : undefined}>{label}{desktop && label === 'Export' && <span aria-hidden="true">…</span>}</span>
     </span>
   </button>
 }
@@ -206,6 +209,11 @@ function randomAccent(): { base: string; soft: string } {
 export default function MoshApp() {
   const isDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
   const releaseVersion = useLatestRelease()
+  const mobile = useMobileLayout(isDesktop)
+  const [mobileTab, setMobileTab] = useState<MobileTab>('clip')
+  const [tuneTall, setTuneTall] = useState(false)
+  const [codecOpen, setCodecOpen] = useState(false)
+  const [sampleBusy, setSampleBusy] = useState(false)
   const accent = useMemo(randomAccent, [])
   const accentVars = { '--accent': accent.base, '--accent-soft': accent.soft } as React.CSSProperties
 
@@ -601,6 +609,251 @@ export default function MoshApp() {
     return () => document.removeEventListener('click', onClick, true)
   }, [isDesktop])
 
+  const monitorWell = (
+  <div className="editor-monitor-well relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-neutral-900">
+    {clipA && urlA && <div className={view === 'preview' ? 'absolute inset-0' : 'hidden'} aria-hidden={view !== 'preview' || undefined}>
+      <EffectPreview key={urlA} clipA={clipA} clipB={clipB} sourceUrl={urlA}
+        effect={effect} intensity={intensity} compression={compression} motionBlackBackground={activeMotionBlackBackground}
+        frameRange={activeFrameRange} mask={activeMask} repeat={repeat}
+        dropI={dropI} dropP={dropP} seed={seed} trimToFrameRange={trimToFrameRange}
+        sectionStart={frameTimeline ? (frameTimeline.startTime ?? 0) + (trimToFrameRange ? frameTimeline.timestamps[frameRange.in] : 0) : undefined}
+        aspectRatio={previewRatio}
+        seekTime={previewSeek} active={view === 'preview'}
+        comparisonEnabled={comparisonEnabled} preparingSource={readingFrames} onLifecycleChange={setPreviewLifecycle}
+        onPreviewLength={setPreviewLength}
+        enabled={!controlsDisabled && !maskOpen && !readingFrames} />
+    </div>}
+    {view === 'compare' && currentTake && keptTake && currentTake.id !== keptTake.id ? (
+      <div className="h-full min-h-0 w-full p-3"><TakeComparison key={`${currentTake.id}:${keptTake.id}`} current={currentTake} kept={keptTake} /></div>
+    ) : (view === 'output' || view === 'kept') && resultUrl ? (
+      <TakePlayer key={resultUrl} url={resultUrl} label={view === 'kept' ? 'Kept take' : 'Exported take'} />
+    ) : view === 'b' && urlB ? (
+      <TakePlayer key={urlB} url={urlB} label="Clip B" startMuted />
+    ) : !clipA ? (
+      <div className="text-center text-xs text-neutral-500">
+        <MoshSprite />
+        <div className="mt-4 text-neutral-300">no clip loaded</div>
+        <div className="text-[11px] text-neutral-500">{mobile ? 'choose a video below' : 'drop a video into the source panel'}</div>
+        {!isDesktop && <button type="button" onClick={() => setStartOpen(true)} className="mt-2 min-h-10 text-[11px] text-neutral-400 underline underline-offset-4 hover:text-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-400">Getting started</button>}
+      </div>
+    ) : null}
+  </div>
+  )
+  const takeDetails = (
+    <>
+      {showingExport && (
+        <details className="border-t border-neutral-800 bg-neutral-950 px-4 py-2 font-mono text-xs leading-relaxed text-neutral-400" aria-label="Export details">
+          <summary className="cursor-pointer marker:text-neutral-600">
+            <span>take {selectedTake.id} · {EFFECTS.find((item) => item.id === selectedTake.recipe.effect)?.name}</span>
+            <span className="ml-4">{selectedTake.info ? describeMedia(selectedTake.info) : 'reading export details…'}</span>
+          </summary>
+          <p className="mt-2 break-words">{selectedTake.sourceName} · {selectedTake.recipe.trimToFrameRange ? 'trimmed export' : 'whole source'} · {describeTakeParameters(selectedTake.recipe)} · seed {selectedTake.recipe.seed}</p>
+          <p className="mt-1">{isDesktop ? 'Takes stay in this window.' : 'Takes stay in this tab.'}</p>
+        </details>
+      )}
+    </>
+  )
+  const readoutBar = (
+  <div className="editor-readout flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-neutral-800 bg-neutral-950 px-3 py-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center gap-1 empty:hidden">
+        {clipA && view !== 'preview' && <button type="button" onClick={() => setView('preview')} className="inline-flex items-center gap-1 py-1 text-xs text-neutral-300 hover:text-white"><ArrowLeft size={13} aria-hidden="true" />Back to preview</button>}
+        {clipB && <Tab active={view === 'b'} onClick={() => setView('b')}>source B</Tab>}
+        {currentTake && <Tab active={view === 'output'} onClick={() => setView('output')}>current · {currentTake.id}</Tab>}
+        {keptTake && <Tab active={view === 'kept'} onClick={() => setView('kept')}>kept · {keptTake.id}</Tab>}
+        {currentTake && keptTake && currentTake.id !== keptTake.id && <Tab active={view === 'compare'} onClick={() => setView('compare')}>compare</Tab>}
+      </div>
+      <ActivityReadout value={readout} />
+    </div>
+
+    <div className="flex flex-wrap items-center gap-2">
+      {lengthNote && (
+        <span role="note" className="text-[11px] text-neutral-400">{lengthNote}</span>
+      )}
+      {!isDesktop && readout?.busy && (
+        <span className="text-[11px] text-neutral-400">
+          Want native speeds?{' '}
+          <a href={RELEASE_URL} target="_blank" rel="noopener noreferrer" className="text-neutral-200 underline decoration-neutral-600 underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+            Try dmosh desktop <span aria-hidden="true">↗</span><span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        </span>
+      )}
+      {error && (
+        <span className="flex items-center gap-1.5 text-[11px] text-red-400"><AlertTriangle size={12} /> {error}</span>
+      )}
+      {selectedTake && (
+        <>
+          {currentTake && (
+            <button type="button" disabled={controlsDisabled || keptTake?.id === currentTake.id} onClick={() => setKeptTake(currentTake)} title="Keep this take in this tab while trying another variation" className="border border-neutral-700 px-2.5 py-1.5 text-xs text-neutral-300 hover:border-neutral-500 disabled:opacity-40">{keptTake?.id === currentTake.id ? 'kept' : 'keep current'}</button>
+          )}
+          {isRandomized && (
+            <button type="button" disabled={controlsDisabled} onClick={vary} className="flex items-center gap-1.5 rounded border border-neutral-700 px-2.5 py-1.5 text-[11px] text-neutral-300 hover:border-neutral-500">
+              <Dices size={12} /> variation
+            </button>
+          )}
+          <button type="button" disabled={controlsDisabled} onClick={clearResult} className="flex items-center gap-1.5 rounded border border-neutral-700 px-2.5 py-1.5 text-[11px] text-neutral-300 hover:border-neutral-500">
+            <RotateCcw size={12} /> reset
+          </button>
+        </>
+      )}
+    </div>
+  </div>
+  )
+  const parameterExtras = (
+    <>
+      {effect === 'motionExtraction' && (
+        <CheckBoxRow checked={motionBlackBackground} disabled={controlsDisabled} onClick={() => {
+          setMotionBlackBackground(value => !value)
+          setView('preview')
+        }}>Black background</CheckBoxRow>
+      )}
+      {needsRepeat && (
+        <DetentedSlider label="Extra copies per hit" value={repeat} min={1} max={16} step={1} ticks={REPEAT_TICKS} valueText={`${repeat} extra`} ariaValueText={`${repeat} extra copies at each repeat`} description="Additional copies each time the interval hits a motion frame." disabled={controlsDisabled} onChange={setRepeat} />
+      )}
+      {needsFrameTargets && (
+        <div>
+          <Label>Strip frames</Label>
+          <div className="mt-1.5 flex gap-1.5">
+            <Chip active={dropI} disabled={controlsDisabled} onClick={toggleDropI}>I-frames</Chip>
+            <Chip active={dropP} disabled={controlsDisabled} onClick={toggleDropP}>P-frames</Chip>
+          </div>
+        </div>
+      )}
+    </>
+  )
+
+  // A newly loaded clip moves the phone panel to the effect films.
+  useEffect(() => { if (clipA) setMobileTab('effect') }, [clipA])
+  const toolFit = useUniformFit<HTMLDivElement>(`${effect}${codecOpen}`)
+  const canShareFiles = useMemo(() => {
+    try { return typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File([''], 'take.mp4', { type: 'video/mp4' })] }) } catch { return false }
+  }, [])
+
+  async function loadSample() {
+    if (sampleBusy || activityRef.current.exporting) return
+    setSampleBusy(true)
+    try {
+      const response = await fetch('/examples/flower-source.mp4')
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const blob = await response.blob()
+      if (mounted.current) setClipA(new File([blob], 'flower-source.mp4', { type: 'video/mp4' }))
+    } catch {
+      if (mounted.current) setError('Could not load the sample clip. Check your connection and try again.')
+    } finally {
+      if (mounted.current) setSampleBusy(false)
+    }
+  }
+
+  async function shareTake(take: Take) {
+    try {
+      const blob = await (await fetch(take.url)).blob()
+      await navigator.share({ files: [new File([blob], take.filename, { type: 'video/mp4' })], title: take.filename })
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) setError('Sharing is unavailable here. Use Download instead.')
+    }
+  }
+
+  if (mobile) {
+    const disabledTabs = new Set<MobileTab>(!clipA ? ['tune', 'section'] : needsTwo || !frameTimeline ? ['section'] : [])
+    const tab: MobileTab = disabledTabs.has(mobileTab) ? 'clip' : mobileTab
+    const rendering = working || saving
+    const takeOnScreen = !rendering && showingExport ? selectedTake : null
+    const panelSize = rendering || takeOnScreen || tab === 'clip' || tab === 'section' ? 'fit' : tab === 'effect' || tuneTall ? 'tall' : 'half'
+    const settingText = getEffectSetting(effect, effectValues[effect])
+    const exportKey = <ExportKey compact disabled={!canExport || controlsDisabled} busy={exporting || (!existingTake && readingFrames)}
+      desktop={false} light={exportLightRef} onActivate={exportResult} label={working ? 'Rendering…' : !existingTake && readingFrames ? 'Preparing clip…' : `${exportLabel} MP4`} />
+    const clipPanel = !clipA
+      ? <EmptyClipPanel onSample={() => void loadSample()} sampleBusy={sampleBusy} onStart={() => setStartOpen(true)}
+          picker={<VideoPickButton inputRef={sourcePickerRef} disabled={controlsDisabled} onFile={file => { if (!updateInstallingNow() && !activityRef.current.exporting) setClipA(file) }} />} />
+      : <div className="m-pad space-y-3">
+          <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.exporting) setClipA(file) }} onClear={() => setClipA(null)} disabled={controlsDisabled} />
+          {needsTwo && <DropRow file={clipB} label="B" onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.exporting) setClipB(file) }} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
+          {sizeWarning && <p className="flex items-center gap-1.5 text-[11px] text-amber-600"><AlertTriangle size={11} /> large file — phone browsers prefer under 40&nbsp;MB</p>}
+          {sourceInfo && <p className="font-mono text-xs leading-relaxed text-neutral-500">{describeMedia(sourceInfo)}</p>}
+          <div className="flex min-h-11 items-center justify-between">
+            <CheckRow checked={keepAudio} disabled={controlsDisabled} onClick={() => setKeepAudio((v) => !v)}>Keep audio</CheckRow>
+            {isRandomized && <button type="button" disabled={controlsDisabled} onClick={vary} className="flex min-h-11 items-center gap-1.5 text-[12px] text-neutral-600 disabled:opacity-40"><Dices size={13} /> reroll</button>}
+          </div>
+          <p className="font-mono text-[11px] text-neutral-500">MP4 · H.264{keepAudio ? ' · AAC if present' : ''}</p>
+        </div>
+    const tunePanel = <div className="m-tune">
+      <TuneHeader effect={effect} name={def.name} blurb={def.blurb} value={effectValues[effect]} blackBackground={motionBlackBackground} onChange={() => setMobileTab('effect')} />
+      {needsTwo && !clipB && <div className="mb-3"><DropRow file={clipB} label="B" onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.exporting) setClipB(file) }} onClear={() => setClipB(null)} disabled={controlsDisabled} /></div>}
+      <div className="m-stack">
+        <EffectControl effect={effect} value={effectValues[effect]} disabled={controlsDisabled} onChange={(value) => setEffectValues((current) => ({ ...current, [effect]: value }))} />
+        {parameterExtras}
+      </div>
+      <div ref={toolFit} className="m-tools">
+        {!needsTwo && <button type="button" aria-label="Mask effect" aria-pressed={mask ? maskEnabled : undefined} aria-haspopup={mask ? undefined : 'dialog'} aria-disabled={maskDisabled}
+          onClick={() => {
+            if (maskDisabled) return
+            if (!mask) { setMaskOpen(true); return }
+            setMaskEnabled(enabled => !enabled)
+            setView('preview')
+          }} className="m-tool gel-tool"><span className="gel-symbol gel-mask" aria-hidden="true" /></button>}
+        <button type="button" aria-label="Comparison slider" aria-pressed={comparisonEnabled} disabled={controlsDisabled}
+          onClick={() => { setComparisonEnabled(enabled => !enabled); setView('preview') }} className="m-tool gel-tool"><span className="gel-symbol gel-compare" aria-hidden="true" /></button>
+        {usesCodecCompression(effect) && <button type="button" aria-expanded={codecOpen} onClick={() => setCodecOpen(open => !open)} className="m-tool-wide">
+          <span data-fit>Codec compression</span><output>{compression}</output></button>}
+      </div>
+      {codecOpen && usesCodecCompression(effect) && <div className="mt-3">
+        <DetentedSlider label="Codec compression" value={compression} min={CODEC_COMPRESSION.min} max={CODEC_COMPRESSION.max} step={1} ticks={COMPRESSION_TICKS}
+          valueText={String(compression)} ariaValueText={`${compression}. 4 keeps more detail. 9 makes coarser blocks.`}
+          description="Higher values make coarser blocks before the effect." disabled={controlsDisabled} onChange={setCompression} />
+      </div>}
+      {lengthNote && <p className="m-note mt-3">{lengthNote}</p>}
+      {!needsTwo && mask && <div className="mt-3 flex min-h-11 items-center gap-4">
+        <button type="button" disabled={controlsDisabled} onClick={() => setMaskOpen(true)} className="m-text-button">Edit effect area</button>
+        <CheckBoxRow checked={Boolean(mask.invert)} disabled={controlsDisabled || !maskEnabled} onClick={() => {
+          setMask(current => current ? { ...current, invert: !current.invert } : current)
+          setView('preview')
+        }}>Invert</CheckBoxRow>
+      </div>}
+    </div>
+    const panel = rendering
+      ? <RenderPanel take={takeNumber.current + 1} effectName={def.name} setting={settingText} progress={saving ? 1 : progress} phase={saving ? 'saving' : phase} />
+      : takeOnScreen
+        ? <TakePanel id={takeOnScreen.id} saved={takeOnScreen.saved} disabled={controlsDisabled}
+            summary={`${EFFECTS.find((item) => item.id === takeOnScreen.recipe.effect)?.name ?? ''} · ${describeTakeParameters(takeOnScreen.recipe)}${takeOnScreen.info ? ` · ${formatTime(takeOnScreen.info.duration)}` : ''} · MP4`}
+            onDownload={() => void exportResult()} onShare={canShareFiles ? () => void shareTake(takeOnScreen) : undefined}
+            onCompare={currentTake && keptTake && currentTake.id !== keptTake.id ? () => setView('compare') : undefined}
+            onKeep={currentTake && takeOnScreen.id === currentTake.id ? () => setKeptTake(currentTake) : undefined} kept={keptTake?.id === takeOnScreen.id}
+            onReset={clearResult} onContinue={() => { setView('preview'); setMobileTab('tune') }} />
+        : tab === 'clip' ? clipPanel
+          : tab === 'effect' ? <FilmGrid effects={EFFECTS.map(e => ({ id: e.id, name: e.name, value: effectValues[e.id] }))} selected={effect} disabled={controlsDisabled}
+              blackBackground={motionBlackBackground} onPick={id => { setEffect(id); setView('preview') }} />
+            : tab === 'tune' ? tunePanel
+              : <div className="m-pad m-section">{sectionControl}{frameError && <p role="status" className="mt-2 text-xs text-neutral-500">Section unavailable. {frameError}</p>}</div>
+    return (
+      <div style={{ ...accentVars, '--monitor-ratio': monitorRatio } as React.CSSProperties} className="editor-workspace m-editor">
+        <MobileTopBar compare={comparisonEnabled} onCompare={() => { setComparisonEnabled(enabled => !enabled); setView('preview') }} onBrand={() => setStartOpen(true)}
+          links={{ about: '/about/', buy: '/buy/', release: RELEASE_URL, releaseLabel: releaseVersion, github: GITHUB_URL }} />
+        <main ref={monitorRef} className="m-stage">
+          {monitorWell}
+          <div className="editor-readout flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-neutral-800 bg-neutral-950 px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-1 empty:hidden">
+              {clipA && view !== 'preview' && <button type="button" onClick={() => setView('preview')} className="inline-flex min-h-8 items-center gap-1 text-xs text-neutral-300"><ArrowLeft size={13} aria-hidden="true" />preview</button>}
+              {clipB && <Tab active={view === 'b'} onClick={() => setView('b')}>source B</Tab>}
+              {currentTake && <Tab active={view === 'output'} onClick={() => setView('output')}>take {currentTake.id}</Tab>}
+              {keptTake && keptTake.id !== currentTake?.id && <Tab active={view === 'kept'} onClick={() => setView('kept')}>kept {keptTake.id}</Tab>}
+            </div>
+            <ActivityReadout value={readout} />
+            {error && <span className="flex items-center gap-1.5 text-[11px] text-red-400"><AlertTriangle size={12} /> {error}</span>}
+          </div>
+        </main>
+        <section aria-label="Editor controls" className="m-panel" data-size={panelSize}>
+          {panelSize !== 'fit' && tab === 'tune' && <button type="button" onClick={() => setTuneTall(tall => !tall)} aria-label={tuneTall ? 'Shrink controls' : 'Expand controls'} className="m-handle"><span /></button>}
+          {(panelSize === 'fit' || tab !== 'tune') && <div className="h-3 flex-none" aria-hidden="true" />}
+          <div className="m-panel-body">{panel}</div>
+        </section>
+        <MobileDock tab={tab} disabledTabs={disabledTabs} busy={rendering} exportKey={exportKey}
+          onTab={next => { setMobileTab(next); if (showingExport) setView('preview') }} />
+        {startOpen && <StartModal onClose={closeStart} />}
+        {maskOpen && clipA && <MaskEditor file={clipA} value={mask} onChange={value => { setMask(value); setMaskEnabled(!!value && (!mask || maskEnabled)) }} onClose={() => setMaskOpen(false)} />}
+      </div>
+    )
+  }
+
   return (
     <div style={accentVars} className="flex h-dvh flex-col bg-neutral-50 text-neutral-800">
       <header className="site-header">
@@ -717,24 +970,7 @@ export default function MoshApp() {
           <Section title="Parameters">
             <div className="space-y-4">
               <EffectControl effect={effect} value={effectValues[effect]} disabled={controlsDisabled} onChange={(value) => setEffectValues((current) => ({ ...current, [effect]: value }))} />
-              {effect === 'motionExtraction' && (
-                <CheckBoxRow checked={motionBlackBackground} disabled={controlsDisabled} onClick={() => {
-                  setMotionBlackBackground(value => !value)
-                  setView('preview')
-                }}>Black background</CheckBoxRow>
-              )}
-              {needsRepeat && (
-                <DetentedSlider label="Extra copies per hit" value={repeat} min={1} max={16} step={1} ticks={REPEAT_TICKS} valueText={`${repeat} extra`} ariaValueText={`${repeat} extra copies at each repeat`} description="Additional copies each time the interval hits a motion frame." disabled={controlsDisabled} onChange={setRepeat} />
-              )}
-              {needsFrameTargets && (
-                <div>
-                  <Label>Strip frames</Label>
-                  <div className="mt-1.5 flex gap-1.5">
-                    <Chip active={dropI} disabled={controlsDisabled} onClick={toggleDropI}>I-frames</Chip>
-                    <Chip active={dropP} disabled={controlsDisabled} onClick={toggleDropP}>P-frames</Chip>
-                  </div>
-                </div>
-              )}
+              {parameterExtras}
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {!needsTwo && (
@@ -847,89 +1083,9 @@ export default function MoshApp() {
 
         {/* viewport */}
         <main ref={monitorRef} className="editor-monitor" style={{ '--monitor-ratio': monitorRatio } as React.CSSProperties}>
-          <div className="editor-monitor-well relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-neutral-900">
-            {clipA && urlA && <div className={view === 'preview' ? 'absolute inset-0' : 'hidden'} aria-hidden={view !== 'preview' || undefined}>
-              <EffectPreview key={urlA} clipA={clipA} clipB={clipB} sourceUrl={urlA}
-                effect={effect} intensity={intensity} compression={compression} motionBlackBackground={activeMotionBlackBackground}
-                frameRange={activeFrameRange} mask={activeMask} repeat={repeat}
-                dropI={dropI} dropP={dropP} seed={seed} trimToFrameRange={trimToFrameRange}
-                sectionStart={frameTimeline ? (frameTimeline.startTime ?? 0) + (trimToFrameRange ? frameTimeline.timestamps[frameRange.in] : 0) : undefined}
-                aspectRatio={previewRatio}
-                seekTime={previewSeek} active={view === 'preview'}
-                comparisonEnabled={comparisonEnabled} preparingSource={readingFrames} onLifecycleChange={setPreviewLifecycle}
-                onPreviewLength={setPreviewLength}
-                enabled={!controlsDisabled && !maskOpen && !readingFrames} />
-            </div>}
-            {view === 'compare' && currentTake && keptTake && currentTake.id !== keptTake.id ? (
-              <div className="h-full min-h-0 w-full p-3"><TakeComparison key={`${currentTake.id}:${keptTake.id}`} current={currentTake} kept={keptTake} /></div>
-            ) : (view === 'output' || view === 'kept') && resultUrl ? (
-              <TakePlayer key={resultUrl} url={resultUrl} label={view === 'kept' ? 'Kept take' : 'Exported take'} />
-            ) : view === 'b' && urlB ? (
-              <TakePlayer key={urlB} url={urlB} label="Clip B" startMuted />
-            ) : !clipA ? (
-              <div className="text-center text-xs text-neutral-500">
-                <MoshSprite />
-                <div className="mt-4 text-neutral-300">no clip loaded</div>
-                <div className="text-[11px] text-neutral-500">drop a video into the source panel</div>
-                {!isDesktop && <button type="button" onClick={() => setStartOpen(true)} className="mt-2 min-h-10 text-[11px] text-neutral-400 underline underline-offset-4 hover:text-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-400">Getting started</button>}
-              </div>
-            ) : null}
-          </div>
-
-          {showingExport && (
-            <details className="border-t border-neutral-800 bg-neutral-950 px-4 py-2 font-mono text-xs leading-relaxed text-neutral-400" aria-label="Export details">
-              <summary className="cursor-pointer marker:text-neutral-600">
-                <span>take {selectedTake.id} · {EFFECTS.find((item) => item.id === selectedTake.recipe.effect)?.name}</span>
-                <span className="ml-4">{selectedTake.info ? describeMedia(selectedTake.info) : 'reading export details…'}</span>
-              </summary>
-              <p className="mt-2 break-words">{selectedTake.sourceName} · {selectedTake.recipe.trimToFrameRange ? 'trimmed export' : 'whole source'} · {describeTakeParameters(selectedTake.recipe)} · seed {selectedTake.recipe.seed}</p>
-              <p className="mt-1">{isDesktop ? 'Takes stay in this window.' : 'Takes stay in this tab.'}</p>
-            </details>
-          )}
-          <div className="editor-readout flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-neutral-800 bg-neutral-950 px-3 py-1.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-              <div className="flex flex-wrap items-center gap-1 empty:hidden">
-                {clipA && view !== 'preview' && <button type="button" onClick={() => setView('preview')} className="inline-flex items-center gap-1 py-1 text-xs text-neutral-300 hover:text-white"><ArrowLeft size={13} aria-hidden="true" />Back to preview</button>}
-                {clipB && <Tab active={view === 'b'} onClick={() => setView('b')}>source B</Tab>}
-                {currentTake && <Tab active={view === 'output'} onClick={() => setView('output')}>current · {currentTake.id}</Tab>}
-                {keptTake && <Tab active={view === 'kept'} onClick={() => setView('kept')}>kept · {keptTake.id}</Tab>}
-                {currentTake && keptTake && currentTake.id !== keptTake.id && <Tab active={view === 'compare'} onClick={() => setView('compare')}>compare</Tab>}
-              </div>
-              <ActivityReadout value={readout} />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {lengthNote && (
-                <span role="note" className="text-[11px] text-neutral-400">{lengthNote}</span>
-              )}
-              {!isDesktop && readout?.busy && (
-                <span className="text-[11px] text-neutral-400">
-                  Want native speeds?{' '}
-                  <a href={RELEASE_URL} target="_blank" rel="noopener noreferrer" className="text-neutral-200 underline decoration-neutral-600 underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-                    Try dmosh desktop <span aria-hidden="true">↗</span><span className="sr-only"> (opens in a new tab)</span>
-                  </a>
-                </span>
-              )}
-              {error && (
-                <span className="flex items-center gap-1.5 text-[11px] text-red-400"><AlertTriangle size={12} /> {error}</span>
-              )}
-              {selectedTake && (
-                <>
-                  {currentTake && (
-                    <button type="button" disabled={controlsDisabled || keptTake?.id === currentTake.id} onClick={() => setKeptTake(currentTake)} title="Keep this take in this tab while trying another variation" className="border border-neutral-700 px-2.5 py-1.5 text-xs text-neutral-300 hover:border-neutral-500 disabled:opacity-40">{keptTake?.id === currentTake.id ? 'kept' : 'keep current'}</button>
-                  )}
-                  {isRandomized && (
-                    <button type="button" disabled={controlsDisabled} onClick={vary} className="flex items-center gap-1.5 rounded border border-neutral-700 px-2.5 py-1.5 text-[11px] text-neutral-300 hover:border-neutral-500">
-                      <Dices size={12} /> variation
-                    </button>
-                  )}
-                  <button type="button" disabled={controlsDisabled} onClick={clearResult} className="flex items-center gap-1.5 rounded border border-neutral-700 px-2.5 py-1.5 text-[11px] text-neutral-300 hover:border-neutral-500">
-                    <RotateCcw size={12} /> reset
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
+          {monitorWell}
+          {takeDetails}
+          {readoutBar}
           {dockSection && sectionControl}
         </main>
       </div>
@@ -937,9 +1093,13 @@ export default function MoshApp() {
       {desktopOpen && <AboutModal version={releaseVersion} onClose={() => setDesktopOpen(false)} />}
       {startOpen && <StartModal onClose={closeStart} />}
       {maskOpen && clipA && <MaskEditor file={clipA} value={mask} onChange={value => { setMask(value); setMaskEnabled(!!value && (!mask || maskEnabled)) }} onClose={() => setMaskOpen(false)} />}
-      <EffectDemo containerRef={sidebarRef} effectValues={effectValues} compression={compression} motionBlackBackground={motionBlackBackground} disabled={controlsDisabled || startOpen || maskOpen || desktopOpen} />
+      <EffectDemo containerRef={sidebarRef} effectValues={effectValues} compression={compression} motionBlackBackground={motionBlackBackground} disabled={mobile || controlsDisabled || startOpen || maskOpen || desktopOpen} />
     </div>
   )
+}
+
+function getEffectSetting(effect: MoshEffect, value: number) {
+  return effectValueText(effect, value)
 }
 
 /* ---------- primitives ---------- */
