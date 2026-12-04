@@ -4,6 +4,7 @@ dist
 .vite
 coverage
 playwright-report
+test-results
 .vscode
 .env
 .release-secrets/

@@ -9,6 +9,7 @@ export function useTransportClock() {
     let time = 0
     let end = 0
     let enabled = true
+    let blank = false
     let clockText: SVGTextElement | null = null
     const write = (seconds = time, duration = end) => {
       end = Number.isFinite(duration) ? Math.max(0, duration) : 0
@@ -24,8 +25,8 @@ export function useTransportClock() {
       if (rail && rail.style.getPropertyValue('--seek-position') !== percent) {
         rail.style.setProperty('--seek-position', percent)
       }
-      const position = formatTime(time)
-      const length = formatTime(end)
+      const position = blank ? '–:––.––' : formatTime(time)
+      const length = blank ? '–:––.––' : formatTime(end)
       const text = position + ' / ' + length
       if (readout.current.dataset.time !== text || !input.hasAttribute('aria-valuetext')) {
         readout.current.dataset.time = text
@@ -34,7 +35,7 @@ export function useTransportClock() {
         input.setAttribute('aria-valuetext', position + ' of ' + length)
       }
     }
-    return { range, readout, write, enable(value: boolean) { enabled = value; write() } }
+    return { range, readout, write, enable(value: boolean, hidden = false) { enabled = value; blank = hidden; write() } }
   }, [])
 }
 

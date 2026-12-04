@@ -1,6 +1,7 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
 import { onFfmpegLog, onFfmpegProgress } from './ffmpeg'
 import type { AudioSpan } from './sectionTiming'
+import { clearTranscodes } from './transcodeCache'
 
 export interface ClipTrim { start: number; end: number }
 export interface PreparedSource {
@@ -42,6 +43,17 @@ export function hdrToSdrFilter(): string {
   return 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p'
 }
 
+/** Previews bake with the fastest x264 preset. The datamosh look is fixed in
+ * the AVI before this encode, so the preset only trades speed for size. */
+export function x264Preset(preview?: boolean): string { return preview ? 'ultrafast' : 'veryfast' }
+
+/** Every picture of a clean intermediate must decode on its own so it can be
+ * reordered. Exports keep lossless FFV1; previews use intra-only MPEG-4,
+ * which decodes several times faster in ffmpeg.wasm at preview sizes. */
+export function intraArgs(preview?: boolean): string[] {
+  return preview ? ['-c:v', 'mpeg4', '-q:v', '2', '-g', '1', '-bf', '0'] : ['-c:v', 'ffv1', '-level', '1', '-g', '1']
+}
+
 export const BT709_ARGS = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
 
 /** FFmpeg resolves failed processes with a nonzero code, rather than rejecting. */
@@ -75,7 +87,7 @@ function pruneCache(now: number): void {
   }
 }
 
-export function clearPreparedSources(): void { cache.clear() }
+export function clearPreparedSources(): void { cache.clear(); clearTranscodes() }
 
 /**
  * Resize and select the source once, before effect-specific MPEG-4 encoding.

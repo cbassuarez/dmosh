@@ -1,6 +1,7 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
 import { parseAvi, writeAvi, type AviChunk } from './avi'
-import { BT709_ARGS, execChecked, fitVideoFilter } from './mediaPreparation'
+import { BT709_ARGS, execChecked, fitVideoFilter, intraArgs, x264Preset } from './mediaPreparation'
+import { cachedTranscode, storeTranscode, transcodeKey } from './transcodeCache'
 import { frameIsAffected, rasterizeMask, validateMask, type EffectMask, type FrameInterval } from './selection'
 import { FRAME_ORDINAL_ARGS, FRAME_ORDINAL_FILTER, sectionVideoArgs, type sectionTiming } from './sectionTiming'
 
@@ -47,6 +48,7 @@ interface SelectionCompositeOptions {
   mask?: EffectMask
   interval?: FrameInterval
   decodePrefix: number
+  preview?: boolean
   previewStartTime?: number
   timing?: (origins: number[]) => ReturnType<typeof sectionTiming>
 }
@@ -77,17 +79,25 @@ export async function prepareSelectionComposite(
   if (allEffectPreview && options.previewStartTime === 0 && output.length === input.length && origins.every((origin, i) => origin === i)) {
     return { reference: prepared, frameCount: output.length, inputArgs: [], filter: undefined, timing }
   }
-  await ff.writeFile('clean-source.mp4', new Uint8Array(await prepared.arrayBuffer()))
   const cleanFilter = [fitVideoFilter(maxDimension), ...(timing ? [FRAME_ORDINAL_FILTER] : [])].join(',')
-  await execChecked(ff, ['-i', 'clean-source.mp4', '-an', '-vf', cleanFilter, ...(timing ? FRAME_ORDINAL_ARGS : []), '-c:v', 'ffv1', '-level', '1', '-g', '1', 'clean-input.avi'])
-  const clean = parseAvi(await ff.readFile('clean-input.avi') as Uint8Array)
-  if (timing) clean.chunks = clean.chunks.filter(frame => frame.data.length > 0)
+  // The clean source is identical for every effect; only its mapping differs.
+  const cleanKey = transcodeKey(prepared, 'clean', cleanFilter, Boolean(timing), Boolean(options.preview))
+  let clean = cachedTranscode(cleanKey)
+  if (!clean) {
+    await ff.writeFile('clean-source.mp4', new Uint8Array(await prepared.arrayBuffer()))
+    await execChecked(ff, ['-i', 'clean-source.mp4', '-an', '-vf', cleanFilter, ...(timing ? FRAME_ORDINAL_ARGS : []), ...intraArgs(options.preview), 'clean-input.avi'])
+    const parsed = parseAvi(await ff.readFile('clean-input.avi') as Uint8Array)
+    if (timing) parsed.chunks = parsed.chunks.filter(frame => frame.data.length > 0)
+    storeTranscode(cleanKey, parsed)
+    clean = parsed
+  }
+  const cleanChunks = clean.chunks
   const cleanLayout = aviVideoLayout(clean.head)
   const [rate, scale] = layout.rate.split('/').map(Number)
   const [cleanRate, cleanScale] = cleanLayout.rate.split('/').map(Number)
   if (clean.chunks.length !== input.length || cleanLayout.width !== layout.width || cleanLayout.height !== layout.height || rate * cleanScale !== cleanRate * scale) throw new Error('Clean and effect frames do not share the same input timeline.')
-  await ff.writeFile('clean-mapped.avi', writeAvi(clean.head, origins.map(index => clean.chunks[index])))
-  await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', ...sectionVideoArgs(timing), '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
+  await ff.writeFile('clean-mapped.avi', writeAvi(clean.head, origins.map(index => cleanChunks[index])))
+  await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', x264Preset(options.preview), '-crf', '20', '-pix_fmt', 'yuv420p', ...sectionVideoArgs(timing), '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
   const reference = new Blob([(await ff.readFile('clean-reference.mp4') as Uint8Array).slice()], { type: 'video/mp4' })
   if (allEffectPreview || (!mask && !interval)) return { reference, frameCount: output.length, inputArgs: [], filter: undefined, timing }
 
@@ -127,14 +137,14 @@ export async function prepareSelectionComposite(
 /** Two-source reference follows the transition's retained frames and A's clock. */
 export async function prepareTransitionReference(
   ff: FFmpeg, sources: { file: File; chunks: AviChunk[] }[], output: AviChunk[],
-  filter: string, color: 'bt709' | null,
+  filter: string, color: 'bt709' | null, preview = false,
 ): Promise<Blob> {
   const corresponding = new Map<AviChunk, AviChunk>()
   let cleanHead: Uint8Array | undefined
   for (let index = 0; index < sources.length; index++) {
     const source = sources[index]
     await ff.writeFile(`transition-clean${index}.in`, new Uint8Array(await source.file.arrayBuffer()))
-    await execChecked(ff, ['-i', `transition-clean${index}.in`, '-an', '-vf', filter, '-c:v', 'ffv1', '-level', '1', '-g', '1', `transition-clean${index}.avi`])
+    await execChecked(ff, ['-i', `transition-clean${index}.in`, '-an', '-vf', filter, ...intraArgs(preview), `transition-clean${index}.avi`])
     const clean = parseAvi(await ff.readFile(`transition-clean${index}.avi`) as Uint8Array)
     if (clean.chunks.length !== source.chunks.length) throw new Error('Transition reference does not match the input frames.')
     cleanHead ??= clean.head
@@ -145,7 +155,7 @@ export async function prepareTransitionReference(
     if (!clean) throw new Error('Transition frame has no source reference.')
     return clean
   })))
-  await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
+  await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', x264Preset(preview), '-crf', '20', '-pix_fmt', 'yuv420p', '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
   return new Blob([(await ff.readFile('clean-reference.mp4') as Uint8Array).slice()], { type: 'video/mp4' })
 }
 

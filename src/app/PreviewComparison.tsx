@@ -22,11 +22,13 @@ interface Props {
   pair: PreviewPair
   pendingPair?: PreviewPair | null
   active?: boolean
+  /** A newer preview is rendering: hold, dim and blank the clock. */
+  busy?: boolean
   comparisonEnabled?: boolean
   seekTime?: number
   resultLabel?: string
   stageOverlay?: ReactNode
-  onReady?: (key: string) => void
+  onReady?: (key: string, durations: { result?: number; reference?: number }) => void
   onError?: (key: string, message: string) => void
 }
 
@@ -83,12 +85,14 @@ interface TransportProps {
   onSeek: (seconds: number) => void
   onStep?: (direction: -1 | 1) => void
   disabled?: boolean
+  /** Show no position or length, e.g. while the media is being replaced. */
+  blank?: boolean
   label?: string
   children?: ReactNode
 }
 
-export function PreviewTransport({ playing, clock, onToggle, onSeek, onStep, disabled, label = 'preview', children }: TransportProps) {
-  useLayoutEffect(() => clock.enable(!disabled), [disabled, clock])
+export function PreviewTransport({ playing, clock, onToggle, onSeek, onStep, disabled, blank = false, label = 'preview', children }: TransportProps) {
+  useLayoutEffect(() => clock.enable(!disabled, blank), [disabled, blank, clock])
   const title = label.charAt(0).toUpperCase() + label.slice(1)
   const button = (name: string, glyph: string, action: () => void) => (
     <button type="button" disabled={disabled} aria-label={name} title={name} onClick={(event) => {
@@ -131,7 +135,7 @@ const endOf = (video: HTMLVideoElement, limit?: number) => Math.max(0, Math.min(
 const hasReference = (pair: PreviewPair) => !pair.comparisonNote && !!pair.referenceUrl
 
 /** Both images occupy one fitted rectangle; output time owns the transport. */
-export default function PreviewComparison({ pair, pendingPair, active = true, comparisonEnabled = true, seekTime, resultLabel = 'Preview', stageOverlay, onReady, onError }: Props) {
+export default function PreviewComparison({ pair, pendingPair, active: visible = true, busy = false, comparisonEnabled = true, seekTime, resultLabel = 'Preview', stageOverlay, onReady, onError }: Props) {
   const slot = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   const media = useRef(new Map<string, MediaPair>())
@@ -144,6 +148,8 @@ export default function PreviewComparison({ pair, pendingPair, active = true, co
   const [playbackNote, setPlaybackNote] = useState('')
   const callbacks = useRef({ onReady, onError })
   callbacks.current = { onReady, onError }
+  // Held media keeps its position but never plays while busy.
+  const active = visible && !busy
   const ratio = pair.aspectRatio && Number.isFinite(pair.aspectRatio) && pair.aspectRatio > 0 ? pair.aspectRatio : reportedRatio
 
   const elements = useCallback((key: string) => {
@@ -187,7 +193,8 @@ export default function PreviewComparison({ pair, pendingPair, active = true, co
     }
     if (!value.notified) {
       value.notified = true
-      callbacks.current.onReady?.(candidate.key)
+      const seconds = (video: HTMLVideoElement | null) => video && Number.isFinite(video.duration) ? video.duration : undefined
+      callbacks.current.onReady?.(candidate.key, { result: seconds(value.result), reference: seconds(value.reference) })
     }
   }, [comparisonEnabled, elements, pair.key])
 
@@ -230,6 +237,19 @@ export default function PreviewComparison({ pair, pendingPair, active = true, co
     if (candidate.key === pair.key && seekTime !== undefined && (!original || comparisonEnabled)) { clock.write(elapsed); setPlaying(false) }
     if ((original || candidate.comparisonNote) && candidate.key === pair.key && video.videoWidth && video.videoHeight) setReportedRatio(video.videoWidth / video.videoHeight)
   }
+
+  // The clock remembers its last length. Re-derive it from the media now on
+  // screen in the same commit that swaps or releases it, so a previous
+  // result's length is never painted beside the next one.
+  useLayoutEffect(() => {
+    const videos = media.current.get(pair.key)
+    const result = videos?.result
+    const master = result ?? (comparisonEnabled ? videos?.reference : null)
+    if (!master || !Number.isFinite(master.duration)) { clock.write(0, 0); return }
+    const offset = result ? 0 : pair.referenceTrim?.start ?? 0
+    const end = endOf(master, result ? undefined : pair.referenceTrim?.end)
+    clock.write(Math.max(0, master.currentTime - offset), Math.max(0, end + 0.001 - offset))
+  }, [pair.key, pair.referenceTrim?.start, pair.referenceTrim?.end, busy, comparisonEnabled, clock])
 
   useEffect(() => {
     const videos = media.current.get(pair.key)
@@ -319,7 +339,7 @@ export default function PreviewComparison({ pair, pendingPair, active = true, co
   return (
     <div className="preview-comparison" aria-label={originalVisible ? 'Original and preview comparison' : 'Preview playback'}>
       <div className="preview-comparison-slot" ref={slot}>
-        <TransportSurface className="preview-comparison-stage" ref={stage} style={stageStyle}>
+        <TransportSurface className="preview-comparison-stage" ref={stage} style={stageStyle} data-busy={busy || undefined} aria-busy={busy || undefined}>
           {layers.map((candidate) => (
             <div key={candidate.key} className="preview-comparison-layer" data-preview-pair={candidate.key} aria-hidden={candidate.key !== pair.key || undefined} style={{ visibility: candidate.key === pair.key ? 'visible' : 'hidden' }}>
               {hasReference(candidate) && (comparisonEnabled || candidate.resultUrl) && <video ref={(node) => { elements(candidate.key).reference = node }} src={candidate.referenceUrl} muted playsInline preload="auto" aria-label={comparisonEnabled ? 'Original preview' : undefined} aria-hidden={!comparisonEnabled || undefined} style={{ display: comparisonEnabled ? undefined : 'none' }} className="preview-comparison-video"
@@ -347,7 +367,7 @@ export default function PreviewComparison({ pair, pendingPair, active = true, co
           </>}
           {originalVisible && <div className="preview-comparison-labels" aria-hidden="true"><span>{pair.referenceLabel ?? 'Original'}</span>{pair.resultUrl && <span>{resultLabel}</span>}</div>}
           {stageOverlay}
-          <PreviewTransport playing={playing} clock={clock} disabled={!hasPlayableMedia}
+          <PreviewTransport playing={playing} clock={clock} disabled={!hasPlayableMedia || busy} blank={busy}
             onToggle={() => { cancel(); setPlaybackNote(''); setPlaying((value) => !value) }}
             onSeek={(seconds) => { cancel(); seek(seconds) }} onStep={pair.resultUrl ? step : undefined} />
         </TransportSurface>

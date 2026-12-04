@@ -28,8 +28,9 @@ interface Props {
   active?: boolean
   comparisonEnabled?: boolean
   preparingSource?: boolean
-  allowOpeningSample?: boolean
   onLifecycleChange?: (lifecycle: PreviewLifecycle) => void
+  /** Duration of the preview on screen, or null while none is current. */
+  onPreviewLength?: (seconds: number | null) => void
   aspectRatio?: number
   seekTime?: number
   repeat: number
@@ -78,8 +79,8 @@ export default function EffectPreview({
   active = true,
   comparisonEnabled = true,
   preparingSource = false,
-  allowOpeningSample = false,
   onLifecycleChange,
+  onPreviewLength,
   aspectRatio,
   seekTime,
   repeat,
@@ -95,12 +96,7 @@ export default function EffectPreview({
   const pendingRef = useRef<PreviewPair | null>(null)
   const ownedUrls = useRef(new Set<string>())
   const failedRef = useRef<{ key: string; retry: number; error: string } | null>(null)
-  // These effects depend only on frames already seen. Sorting, shuffling,
-  // reversing and choosing a peak need the entire clip to show a useful result.
-  const openingSample = allowOpeningSample && preparingSource && !range && !frameRange && !mask && !trim
-    && (effect === 'bloom' || effect === 'stutter' || effect === 'motionExtraction')
-  const shouldRun = active && (enabled || openingSample)
-  const sampleKey = useRef<string>()
+  const shouldRun = active && enabled
   const lastStartedEffect = useRef<MoshEffect>()
   const currentAspectRatio = useRef(aspectRatio)
   currentAspectRatio.current = aspectRatio
@@ -114,7 +110,7 @@ export default function EffectPreview({
       frameRange: effect === 'transition' || !frameRange ? undefined : { ...frameRange },
       trimToFrameRange: effect === 'transition' ? undefined : trimToFrameRange,
       mask,
-      trim: openingSample ? { start: 0, end: 0.75 } : effect === 'transition' || !trim ? undefined : { ...trim },
+      trim: effect === 'transition' || !trim ? undefined : { ...trim },
       dropI, dropP, repeat,
     }
     const inputs = effect === 'transition' ? [clipA, clipB!] : [clipA]
@@ -124,7 +120,7 @@ export default function EffectPreview({
       options,
       sourceStart: sectionStart ?? options.trim?.start,
     }
-  }, [clipA, clipB, compression, motionBlackBackground, dropI, dropP, effect, intensity, range, frameRange, trimToFrameRange, sectionStart, mask, repeat, seed, trim, openingSample])
+  }, [clipA, clipB, compression, motionBlackBackground, dropI, dropP, effect, intensity, range, frameRange, trimToFrameRange, sectionStart, mask, repeat, seed, trim])
   const currentJob = useRef(job)
   currentJob.current = job
   const lifecycle = !shouldRun || !job ? IDLE
@@ -169,7 +165,6 @@ export default function EffectPreview({
     setPreview({ ...PREPARING, jobKey: job.key, retry })
     const start = () => {
       lastStartedEffect.current = job.options.effect
-      if (openingSample) sampleKey.current = job.key
       setPreview((current) => ({ ...current, phase: 'queued' }))
       void processMoshQueued(job.inputs, job.options, (progress, phase) => {
         if (!controller.signal.aborted) {
@@ -203,19 +198,17 @@ export default function EffectPreview({
         }))
       })
     }
-    // Claim the serial worker before full-clip inspection is queued on import.
-    // Later adjustments share a brief debounce while the last image stays up.
-    let timer: number | undefined
-    if (openingSample) start()
-    else timer = window.setTimeout(start, lastStartedEffect.current === job.options.effect ? EDIT_DEBOUNCE_MS : 0)
+    // A new effect starts at once; slider drags on one effect share a brief
+    // debounce. Superseded renders are cancelled by the abort below.
+    const timer = window.setTimeout(start, lastStartedEffect.current === job.options.effect ? EDIT_DEBOUNCE_MS : 0)
 
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [job, shouldRun, retry, openingSample])
+  }, [job, shouldRun, retry])
 
-  const accept = (key: string) => {
+  const accept = (key: string, durations?: { result?: number }) => {
     const candidate = pendingRef.current
     if (!shouldRun || !candidate || candidate.key !== key || currentJob.current?.key !== key) return
     completedRef.current = candidate
@@ -224,6 +217,8 @@ export default function EffectPreview({
     setCompleted(candidate)
     setPending(null)
     setPreview({ status: 'done', progress: 1, phase: '', error: null, jobKey: key, retry })
+    const seconds = durations?.result
+    onPreviewLength?.(seconds !== undefined && Number.isFinite(seconds) ? seconds : null)
   }
   const failMedia = (key: string, message: string) => {
     const candidateFailed = pendingRef.current?.key === key
@@ -237,9 +232,11 @@ export default function EffectPreview({
   const updating = lifecycle.status === 'working'
   const failure = lifecycle.status === 'error'
   const loading = updating || (active && preparingSource)
-  const showingSample = completed && sampleKey.current === completed.key
-  const stageMessage = showingSample && loading ? 'Opening frames · preparing full preview'
-    : updating ? (completed ? 'Updating preview · showing previous result' : 'Preparing preview')
+  // Until the current recipe's preview is decoded, nothing on screen may claim
+  // its length or speed: the picture dims, holds and the clock blanks.
+  const busy = loading && !failure
+  useEffect(() => { if (busy) onPreviewLength?.(null) }, [busy, onPreviewLength])
+  const stageMessage = updating ? (completed ? 'Rendering new preview' : 'Preparing preview')
     : active && preparingSource ? 'Preparing clip'
     : active && !job ? `Load clip B for preview.${completed ? ' Showing previous result.' : ''}`
     : !failure && !comparisonEnabled && !completed ? 'Waiting for preview' : ''
@@ -247,7 +244,7 @@ export default function EffectPreview({
     ?? (!completed.matchedReference ? 'Equal elapsed time. Original holds its last frame.' : '') : ''
   return (
     <div className="effect-preview">
-      <PreviewComparison pair={shown} pendingPair={pending} active={active} comparisonEnabled={comparisonEnabled}
+      <PreviewComparison pair={shown} pendingPair={pending} active={active} busy={busy} comparisonEnabled={comparisonEnabled}
         seekTime={seekTime === undefined ? undefined : Math.max(0, seekTime - (shown.sourceStart ?? shown.referenceTrim?.start ?? 0))}
         stageOverlay={stageMessage ? <div className={`effect-preview-activity${!comparisonEnabled && !completed ? ' effect-preview-activity-empty' : ''}`} role={loading || !job ? 'status' : undefined}>
           {loading && <LoaderCircle size={13} className="effect-preview-spinner" aria-hidden="true" />}

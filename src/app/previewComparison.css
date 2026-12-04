@@ -188,6 +188,28 @@
   min-height: 0;
   flex-direction: column;
 }
+/* A newer preview is rendering: hold the last picture, dimmed, so neither its
+   length nor its speed reads as the result of the current settings. */
+.preview-comparison-layer,
+.preview-comparison-divider,
+.preview-comparison-labels {
+  transition: opacity 160ms ease-out, filter 160ms ease-out;
+}
+.preview-comparison-stage[data-busy] .preview-comparison-layer,
+.preview-comparison-stage[data-busy] .preview-comparison-divider,
+.preview-comparison-stage[data-busy] .preview-comparison-labels {
+  opacity: 0.35;
+  filter: grayscale(0.6);
+}
+.preview-comparison-stage[data-busy] .preview-comparison-wipe {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .preview-comparison-layer,
+  .preview-comparison-divider,
+  .preview-comparison-labels { transition: none; }
+}
+
 .effect-preview-activity {
   position: absolute;
   z-index: 3;

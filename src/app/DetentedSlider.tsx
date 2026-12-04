@@ -1,6 +1,8 @@
-import { useId, useRef, type PointerEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { normalizeDetent, type ControlTick, type SliderDemo } from './effectControls'
 import './detentedSlider.css'
+
+const LABEL_GAP = 6
 
 interface Props {
   label: string
@@ -24,6 +26,45 @@ export default function DetentedSlider({ label, value, min, max, step, ticks, va
   const percent = (unit: number) => (unit - min) / (max - min) * 100
   const steps = Math.round((max - min) / step)
   const visibleTicks = ticks.filter((tick) => tick.value >= min && tick.value <= max)
+  const labelRow = useRef<HTMLDivElement>(null)
+  const [hiddenLabels, setHiddenLabels] = useState('')
+  const labelKey = visibleTicks.map((tick) => `${tick.value}:${tick.label ?? ''}`).join()
+
+  // Narrow tracks drop labels rather than squeeze them. The ends stay; the rest
+  // are admitted farthest-first so whatever survives is evenly spaced. Ticks
+  // and the rail never change, only which numbers are printed under them.
+  useLayoutEffect(() => {
+    const row = labelRow.current
+    if (!row) return
+    const fit = () => {
+      const boxes = [...row.querySelectorAll<HTMLElement>('[data-tick-label]')].map((span) => {
+        const b = span.getBoundingClientRect()
+        return { value: span.dataset.tickLabel!, left: b.left, right: b.right, mid: (b.left + b.right) / 2 }
+      })
+      if (boxes.length < 3) return setHiddenLabels('')
+      const kept = [boxes[0], boxes[boxes.length - 1]]
+      const rest = boxes.slice(1, -1)
+      const clear = (a: typeof boxes[number], b: typeof boxes[number]) => a.right + LABEL_GAP <= b.left || b.right + LABEL_GAP <= a.left
+      while (rest.length) {
+        let best = 0, bestDistance = -1
+        rest.forEach((box, index) => {
+          const distance = Math.min(...kept.map((k) => Math.abs(k.mid - box.mid)))
+          if (distance > bestDistance) { best = index; bestDistance = distance }
+        })
+        const [box] = rest.splice(best, 1)
+        if (kept.every((k) => clear(k, box))) kept.push(box)
+      }
+      const hidden = boxes.filter((box) => !kept.includes(box)).map((box) => box.value).join()
+      setHiddenLabels((current) => current === hidden ? current : hidden)
+    }
+    fit()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(fit)
+    observer.observe(row)
+    void document.fonts?.ready.then(fit)
+    return () => observer.disconnect()
+  }, [labelKey])
+  const hiddenSet = new Set(hiddenLabels ? hiddenLabels.split(',') : [])
 
   function geometry(event: PointerEvent<HTMLInputElement>) {
     const bounds = event.currentTarget.getBoundingClientRect()
@@ -90,9 +131,9 @@ export default function DetentedSlider({ label, value, min, max, step, ticks, va
             onChange={(event) => onChange(normalizeDetent(event.currentTarget.valueAsNumber, min, max, step))}
             className="detent-input relative block h-9 w-full cursor-pointer appearance-none bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-600 disabled:cursor-not-allowed" />
         </div>
-        <div aria-hidden="true" className="relative mx-[6px] h-5 font-mono text-sm leading-none text-neutral-500">
+        <div ref={labelRow} aria-hidden="true" className="relative mx-[6px] h-5 font-mono text-sm leading-none text-neutral-500">
           {visibleTicks.filter((tick) => tick.label).map((tick) => (
-            <span key={tick.value} className="absolute top-0" style={{ left: `${percent(tick.value)}%`, transform: tick.value === min ? undefined : tick.value === max ? 'translateX(-100%)' : 'translateX(-50%)' }}>{tick.label}</span>
+            <span key={tick.value} data-tick-label={tick.value} className="absolute top-0" style={{ visibility: hiddenSet.has(String(tick.value)) ? 'hidden' : undefined, left: `${percent(tick.value)}%`, transform: tick.value === min ? undefined : tick.value === max ? 'translateX(-100%)' : 'translateX(-50%)' }}>{tick.label}</span>
           ))}
         </div>
       </div>
