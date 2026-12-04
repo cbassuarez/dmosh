@@ -11,17 +11,18 @@
   min-height: 0;
   min-width: 0;
   flex: 1;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
 }
 .preview-comparison-stage {
   position: relative;
   width: 100%;
-  height: 100%;
   max-width: 100%;
-  max-height: 100%;
+  margin-inline: auto;
   overflow: hidden;
   background: #000;
+  box-shadow: 0 0 0 1px #ffffff16;
 }
 .preview-comparison-layer {
   position: absolute;
@@ -72,50 +73,114 @@
   cursor: ew-resize;
   touch-action: pan-y;
 }
-.preview-comparison-stage:focus-within {
+.preview-comparison-stage:has(.preview-comparison-wipe:focus-visible):not([data-pointer-focus]) {
   outline: 2px solid #fff;
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 .preview-comparison-labels {
+  position: absolute;
+  z-index: 2;
+  inset: 6px 8px auto;
   display: flex;
-  min-height: 28px;
-  flex-shrink: 0;
   justify-content: space-between;
-  align-items: center;
   font: 11px 'IBM Plex Mono', monospace;
-  color: #a3a3a3;
+  color: white;
+  text-shadow: 0 1px 2px #000, 0 0 1px #000;
+  pointer-events: none;
 }
+.preview-comparison-stage:has(.effect-preview-activity) .preview-comparison-labels { visibility: hidden; }
+
+.preview-transport-surface { position: relative; container-type: inline-size; }
 .preview-comparison-transport {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 4;
   display: flex;
-  min-height: 32px;
-  flex-shrink: 0;
+  box-sizing: border-box;
   align-items: center;
-  gap: 12px;
+  gap: 2px;
+  padding: 0 8px 2px;
+  background: transparent;
+  color: white;
+  opacity: 0;
+  pointer-events: none;
+}
+.preview-transport-surface[data-hover-transport] > .preview-comparison-transport,
+.preview-transport-surface[data-touch-transport] > .preview-comparison-transport,
+.preview-transport-surface:not([data-pointer-focus]):focus-within > .preview-comparison-transport {
+  opacity: 1;
+  pointer-events: auto;
 }
 .preview-comparison-transport button {
   display: grid;
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
+  width: 32px;
+  height: 36px;
+  flex: none;
   place-items: center;
-  border: 1px solid #525252;
-  border-radius: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
+.preview-comparison-transport button:disabled { opacity: .45; cursor: default; }
+.preview-comparison-transport button > svg { filter: drop-shadow(0 1px 1px #111); }
+.preview-light {
+  position: relative;
+  display: block;
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+  filter: drop-shadow(0 0 1px #131313) drop-shadow(0 1px 1px #101010c9);
+}
+.preview-light[data-glyph=previous] { --transport-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.3 2.8h1.9v10.4H2.3zM13 2.7 5 8l8 5.3z'/%3E%3C/svg%3E"); }
+.preview-light[data-glyph=next] { --transport-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M11.8 2.8h1.9v10.4h-1.9zM3 2.7l8 5.3-8 5.3z'/%3E%3C/svg%3E"); }
+.preview-light-core, .preview-light-spill, .preview-light-spill::before {
+  position: absolute;
+  inset: 0;
+}
+.preview-light-core, .preview-light-spill::before {
+  mask: var(--transport-glyph) center / contain no-repeat;
+  -webkit-mask: var(--transport-glyph) center / contain no-repeat;
+}
+.preview-light-core { background: radial-gradient(ellipse at 36% 27%, white 13%, #fcfcfc 52%, #c5c8c9 92%); }
+.preview-light-spill { opacity: 0; filter: blur(2px); }
+.preview-light-spill::before { content: ''; background: white; }
 .preview-comparison-transport input {
   appearance: none;
-  min-width: 0;
-  height: 24px;
+  min-width: 12px;
+  height: 32px;
+  margin: 0 6px;
   flex: 1;
-  border-radius: 0;
+  border: 0;
   background: transparent;
-  accent-color: var(--accent, #fff);
+  accent-color: white;
 }
-.preview-comparison-transport input::-webkit-slider-runnable-track { height: 1px; background: #525252; }
-.preview-comparison-transport input::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; margin-top: -4.5px; border: 0; border-radius: 0; background: var(--accent, #fff); }
-.preview-comparison-transport input::-moz-range-track { height: 1px; background: #525252; }
-.preview-comparison-transport input::-moz-range-thumb { width: 10px; height: 10px; border: 0; border-radius: 0; background: var(--accent, #fff); }
-.preview-comparison-transport span { font: 10px 'IBM Plex Mono', monospace; white-space: nowrap; }
-.preview-comparison-transport :focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.preview-comparison-transport input::-webkit-slider-runnable-track { height: 2px; background: #f8f8f8; box-shadow: 0 0 1px 1px #1212129c; }
+.preview-comparison-transport input::-webkit-slider-thumb { appearance: none; width: 6px; height: 12px; margin-top: -5px; border: 0; border-radius: 0; background: white; box-shadow: 0 1px 2px #111; }
+.preview-comparison-transport input::-moz-range-track { height: 2px; background: #f8f8f8; box-shadow: 0 0 1px 1px #1212129c; }
+.preview-comparison-transport input::-moz-range-thumb { width: 6px; height: 12px; border: 0; border-radius: 0; background: white; box-shadow: 0 1px 2px #111; }
+.preview-transport-clock {
+  font: 10px 'IBM Plex Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #111, 0 0 1px #000;
+}
+.preview-comparison-transport :focus-visible { outline: 2px solid white; outline-offset: -3px; box-shadow: inset 0 0 0 3px #222; }
+@container (max-width: 280px) { .preview-transport-clock { display: none; } }
+@media (pointer: coarse) {
+  .preview-comparison-transport button { width: 38px; height: 44px; }
+  .preview-comparison-transport input { height: 44px; }
+}
+@media (forced-colors: active) {
+  .preview-light { filter: none; }
+  .preview-light-core { forced-color-adjust: none; background: ButtonText; }
+  .preview-light-spill { display: none; }
+  .preview-comparison-transport { color: ButtonText; }
+  .preview-comparison-transport button, .preview-transport-clock { background: Canvas; }
+  .preview-comparison-transport input { appearance: auto; }
+  .preview-comparison-transport :focus-visible { outline-color: Highlight; }
+}
 .effect-preview {
   display: flex;
   width: 100%;
@@ -123,20 +188,111 @@
   min-height: 0;
   flex-direction: column;
 }
-.effect-preview-status {
+.effect-preview-activity {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  left: 8px;
   display: flex;
-  height: 36px;
-  flex-shrink: 0;
+  max-width: calc(100% - 16px);
   align-items: center;
-  gap: 12px;
+  gap: 6px;
+  padding: 5px 7px;
+  border: 1px solid #ffffff26;
+  background: #171717eb;
+  color: #e5e5e5;
   font: 11px 'IBM Plex Mono', monospace;
-  color: #a3a3a3;
+  pointer-events: none;
+}
+.effect-preview-activity-empty {
+  inset: 0;
+  max-width: none;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+}
+.effect-preview-spinner { flex-shrink: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .effect-preview-spinner { animation: effect-preview-spin 0.9s linear infinite; }
+}
+@keyframes effect-preview-spin { to { transform: rotate(1turn); } }
+.effect-preview-status {
+  gap: 8px;
 }
 .effect-preview-status span { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.effect-preview-status button { flex-shrink: 0; padding: 4px 8px; border: 1px solid #525252; }
+.effect-preview-status button { flex-shrink: 0; padding: 4px 8px; border: 1px solid #525252; pointer-events: auto; }
 .effect-preview-status button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 @media (max-width: 480px) {
-  .preview-comparison-transport { gap: 8px; }
-  .preview-comparison-transport span { font-size: 9px; }
   .effect-preview-status { font-size: 10px; }
+}
+
+/* A fitted picture with overlay transport, then the live readout.
+   A width-limited desktop monitor can lend its unused height to Section. */
+.editor-workspace {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: clamp(256px, 20vw, 300px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.editor-inspector { border-right-width: 1px; }
+@media (min-width: 768px) {
+  .editor-inspector { scroll-padding-bottom: 72px; }
+  .editor-render-action {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    border-top: 1px solid #e5e5e5;
+    background: #fff;
+  }
+}
+.editor-monitor {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  background: #171717;
+}
+.editor-readout { min-height: 32px; }
+.section-dock {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 4px 20px;
+  padding: 10px 14px;
+  border-top: 1px solid #d4d4d4;
+  background: #fafafa;
+}
+.section-dock .section-heading { grid-column: 1 / -1; margin: 0; }
+.section-dock .frame-range {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  gap: 1px 16px;
+}
+.section-dock .frame-range-fields { display: contents; }
+.section-dock .frame-range-fields label { display: grid; gap: 2px; }
+.section-dock .frame-range-fields input { width: 100%; margin: 0; padding: 2px 6px; }
+.section-dock .frame-range-fields label:last-child { grid-column: 3; }
+.section-dock .dmosh-dual { grid-row: 1; grid-column: 2; margin: 8px 0 0; }
+.section-dock .frame-range p { grid-column: 1 / -1; margin: 0; }
+.section-dock .section-options { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
+.section-dock .section-options label, .section-dock .section-summary { margin: 0; }
+.section-dock > p:last-child:not(.section-summary) { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 767px) {
+  .editor-workspace-web { display: flex; flex-direction: column; }
+  .editor-workspace-web .editor-inspector { max-height: 40dvh; border-right: 0; border-bottom-width: 1px; }
+  .editor-workspace-web .editor-monitor { flex: 1; }
+  .editor-workspace-web.editor-has-source .editor-monitor {
+    order: -1;
+    max-height: 67%;
+    flex: 0 1 auto;
+  }
+  .editor-workspace-web.editor-has-source .editor-monitor-well {
+    height: min(calc(100vw / var(--monitor-ratio)), 54dvh);
+    flex: 0 1 auto;
+  }
+  .editor-workspace-web.editor-has-source .editor-inspector { max-height: none; flex: 1; }
 }

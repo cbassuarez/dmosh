@@ -12,6 +12,7 @@ export interface PreparedSource {
 const MAX_CACHE_BYTES = 40 * 1024 * 1024
 const MAX_CACHE_ENTRIES = 2
 const CACHE_TTL_MS = 10 * 60 * 1000
+export const PREVIEW_MAX_DIMENSION = 360
 const identities = new WeakMap<File, number>()
 let nextIdentity = 0
 const cache = new Map<string, { source: PreparedSource; touched: number }>()
@@ -89,10 +90,9 @@ export async function prepareMoshSource(
   preserveFrameTiming = true,
 ): Promise<PreparedSource> {
   const trim = validateTrim(rawTrim)
-  // The standard export is960px. Preparing that edge for a360px preview lets
-  // the explicit export reuse the costly phone decode without upscaling a
-  // preview. Effect-specific transcoding still honours the requested edge.
-  const max = Math.max(960, Math.floor(maxDimension / 2) * 2)
+  // Cache each size separately so the first preview pays only for its own
+  // scale and HDR conversion. Export always prepares from the original.
+  const max = Math.max(2, Math.floor(maxDimension / 2) * 2)
   if (!Number.isFinite(max)) throw new Error('Invalid output dimensions.')
   let identity = identities.get(file)
   if (!identity) { identity = ++nextIdentity; identities.set(file, identity) }

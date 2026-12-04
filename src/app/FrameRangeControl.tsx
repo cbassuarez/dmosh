@@ -3,8 +3,8 @@ import type { FrameInterval } from '../mosh/selection'
 export default function FrameRangeControl({ count, value, onChange, disabled }: { count: number; value: FrameInterval; onChange: (value: FrameInterval) => void; disabled?: boolean }) {
   const changeIn = (n: number) => onChange({ ...value, in: Math.max(0, Math.min(value.out - 1, Math.round(n))) })
   const changeOut = (n: number) => onChange({ ...value, out: Math.min(count, Math.max(value.in + 1, Math.round(n))) })
-  return <div>
-    <div className="grid grid-cols-2 gap-3">
+  return <div className="frame-range">
+    <div className="frame-range-fields grid grid-cols-2 gap-3">
       <label className="text-xs text-neutral-500">In · first selected frame
         <input type="number" aria-label="Section in" min={0} max={value.out - 1} step={1} value={value.in} disabled={disabled} onChange={e => { if (e.target.value !== '' && Number.isFinite(e.target.valueAsNumber)) changeIn(e.target.valueAsNumber) }} className="mt-1 w-full border border-neutral-300 bg-white px-2 py-1.5 font-mono text-sm text-neutral-800" />
       </label>

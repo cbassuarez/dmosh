@@ -52,9 +52,8 @@ export default function StartModal({ onClose }: { onClose: () => void }) {
       </p>
       <ol className="mt-5 list-decimal space-y-2 pl-5 text-sm leading-relaxed">
         <li>Add a video in Source. Set In and Out to choose a section.</li>
-        <li>Choose an effect. Try P-frame duplication first.</li>
-        <li>Press Mosh. Keep a take while trying another, then compare.</li>
-        <li>Download your preferred take to use in an editor.</li>
+        <li>Choose an effect. The preview updates as you adjust it.</li>
+        <li>Click Download to render your take and save the MP4.</li>
       </ol>
       <p className="mt-5 text-sm text-neutral-500">Processing happens on your device.</p>
       <div className="mt-6 flex items-center justify-between gap-4">

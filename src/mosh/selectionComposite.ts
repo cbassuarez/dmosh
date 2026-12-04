@@ -47,6 +47,7 @@ interface SelectionCompositeOptions {
   mask?: EffectMask
   interval?: FrameInterval
   decodePrefix: number
+  previewStartTime?: number
   timing?: (origins: number[]) => ReturnType<typeof sectionTiming>
 }
 
@@ -69,6 +70,13 @@ export async function prepareSelectionComposite(
   })
   const timing = options.timing?.(origins)
   validateMask(mask, input.length)
+  // The entire unmasked picture already consists of effect pixels. A preview
+  // on the unchanged input clock can also play the prepared SDR proxy directly.
+  const allEffectPreview = options.previewStartTime !== undefined && !mask && !decodePrefix
+    && interval?.in === 0 && interval.out === input.length && !interval.invert
+  if (allEffectPreview && options.previewStartTime === 0 && output.length === input.length && origins.every((origin, i) => origin === i)) {
+    return { reference: prepared, frameCount: output.length, inputArgs: [], filter: undefined, timing }
+  }
   await ff.writeFile('clean-source.mp4', new Uint8Array(await prepared.arrayBuffer()))
   const cleanFilter = [fitVideoFilter(maxDimension), ...(timing ? [FRAME_ORDINAL_FILTER] : [])].join(',')
   await execChecked(ff, ['-i', 'clean-source.mp4', '-an', '-vf', cleanFilter, ...(timing ? FRAME_ORDINAL_ARGS : []), '-c:v', 'ffv1', '-level', '1', '-g', '1', 'clean-input.avi'])
@@ -81,7 +89,7 @@ export async function prepareSelectionComposite(
   await ff.writeFile('clean-mapped.avi', writeAvi(clean.head, origins.map(index => clean.chunks[index])))
   await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', ...sectionVideoArgs(timing), '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
   const reference = new Blob([(await ff.readFile('clean-reference.mp4') as Uint8Array).slice()], { type: 'video/mp4' })
-  if (!mask && !interval) return { reference, frameCount: output.length, inputArgs: [], filter: undefined }
+  if (allEffectPreview || (!mask && !interval)) return { reference, frameCount: output.length, inputArgs: [], filter: undefined, timing }
 
   let maskArgs: string[]
   if (mask?.kind === 'subject') {

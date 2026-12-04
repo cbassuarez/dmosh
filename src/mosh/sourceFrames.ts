@@ -1,14 +1,19 @@
 import { getFFmpeg, withFfmpegJob } from './ffmpeg'
 import { queueMediaTask } from './processQueue'
-import { execChecked, fitVideoFilter, prepareMoshSource, type ClipTrim } from './mediaPreparation'
+import { execChecked, fitVideoFilter, prepareMoshSource, PREVIEW_MAX_DIMENSION, type ClipTrim } from './mediaPreparation'
 import { inspectFrameTimeline, type FrameTimeline } from './frameTimeline'
 
 export interface SourceFrames extends FrameTimeline { frames: Uint8Array[] }
 
-export async function inspectSourceTimeline(file: File, signal?: AbortSignal): Promise<FrameTimeline> {
+export async function inspectSourceTimeline(file: File, signal?: AbortSignal, onPhase?: (phase: string) => void): Promise<FrameTimeline> {
   return queueMediaTask(() => withFfmpegJob({ preview: true, signal }, async () => {
+    onPhase?.('Loading video engine')
     const ff = await getFFmpeg()
-    const prepared = await prepareMoshSource(ff, file, 960)
+    const prepared = await prepareMoshSource(ff, file, PREVIEW_MAX_DIMENSION, undefined, (_, phase) => {
+      if (phase === 'Preparing section') onPhase?.('Preparing clip')
+      if (phase === 'Preparing SDR section') onPhase?.('Converting HDR to SDR')
+    })
+    onPhase?.('Reading frame timestamps')
     return inspectFrameTimeline(prepared.file)
   }), signal)
 }

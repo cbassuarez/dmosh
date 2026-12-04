@@ -1,0 +1,32 @@
+/* Two persistent halves of the same white emitter. The right half folds into
+   the triangle tip; equal vertex counts let CSS reverse from any position. */
+.play-pause {
+  position: relative;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  pointer-events: none;
+  filter: drop-shadow(0 0 1px #181818) drop-shadow(0 1px 1px #101010b0) drop-shadow(0 0 2px #ffffff08);
+}
+.play-pause > i {
+  position: absolute;
+  inset: 0;
+  display: block;
+  background: radial-gradient(ellipse at 36% 27%, #fff 13%, #fcfcfc 52%, #d5d7d8 92%);
+}
+.play-pause > i:first-child { clip-path: polygon(22% 10%, 49.5% 27%, 49.5% 73%, 22% 90%); }
+.play-pause > i:last-child { clip-path: polygon(49% 27%, 85% 50%, 85% 50%, 49% 73%); }
+.play-pause[data-playing=true] > i:first-child { clip-path: polygon(20% 14%, 41% 14%, 41% 86%, 20% 86%); }
+.play-pause[data-playing=true] > i:last-child { clip-path: polygon(59% 14%, 80% 14%, 80% 86%, 59% 86%); }
+@media (prefers-reduced-motion: no-preference) {
+  .play-pause > i { transition: clip-path 140ms cubic-bezier(.25,.55,.35,1); }
+  .play-pause { transition: filter 140ms ease-out; }
+  button:active > .play-pause {
+    filter: drop-shadow(0 0 1px #181818) drop-shadow(0 1px 1px #101010b0) drop-shadow(0 0 2px #ffffff30);
+  }
+}
+@media (forced-colors: active) {
+  .play-pause, button:active > .play-pause { filter: none; }
+  .play-pause > i { forced-color-adjust: none; background: ButtonText; transition: none; }
+}

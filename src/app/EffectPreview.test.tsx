@@ -49,15 +49,100 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('effect preview requests', () => {
-  it('debounces edits into one trimmed preview request', async () => {
-    const view = render(<EffectPreview {...props} />)
-    await advance(200)
-    view.rerender(<EffectPreview {...props} intensity={0.9} />)
-    await advance()
+  it('plays real opening frames during inspection, then swaps to the full preview when decoded', async () => {
+    const options = { ...props, effect: 'bloom' as const, trim: undefined, range: undefined, allowOpeningSample: true }
+    const view = render(<EffectPreview {...options} preparingSource enabled={false} />)
     expect(mocks.process).toHaveBeenCalledOnce()
-    expect(mocks.process.mock.calls[0][1]).toMatchObject({ intensity: 0.9, compression: 8, preview: true, trim: { start: 4, end: 6 }, maxDimension: 360, keepAudio: false })
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'bloom', preview: true, trim: { start: 0, end: 0.75 } })
+    await advance(0)
     loadPending(view.container)
-    expect(shownResult(view.container)?.src).toBe('blob:preview-1')
+    const first = shownResult(view.container)
+    expect(first).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain('Opening frames')
+    view.rerender(<EffectPreview {...options} frameRange={{ in: 0, out: 250 }} />)
+    await advance()
+    expect(mocks.process.mock.calls[1][1].trim).toBeUndefined()
+    expect(shownResult(view.container)).toBe(first)
+    loadPending(view.container)
+    expect(shownResult(view.container)).not.toBe(first)
+    expect(screen.queryByText(/Opening frames/)).toBeNull()
+  })
+
+  it('waits for the full clip when the effect depends on later frames', async () => {
+    render(<EffectPreview {...props} trim={undefined} range={undefined} effect="reverse" allowOpeningSample preparingSource enabled={false} />)
+    await advance()
+    expect(mocks.process).not.toHaveBeenCalled()
+  })
+  it('reports source preparation, render progress and decode before the preview is ready', async () => {
+    const onLifecycleChange = vi.fn()
+    let finish!: (blob: Blob) => void
+    mocks.process.mockImplementationOnce((_inputs, _options, report) => {
+      report(0.42, 'Transcoding')
+      return new Promise<Blob>((resolve) => { finish = resolve })
+    })
+    const view = render(<EffectPreview {...props} enabled={false} preparingSource onLifecycleChange={onLifecycleChange} />)
+    expect(screen.getByRole('status').textContent).toBe('Preparing clip')
+    expect(onLifecycleChange.mock.lastCall?.[0]).toMatchObject({ status: 'idle' })
+    expect(mocks.process).not.toHaveBeenCalled()
+
+    view.rerender(<EffectPreview {...props} onLifecycleChange={onLifecycleChange} />)
+    expect(screen.getByRole('status').textContent).toBe('Preparing preview')
+    expect(onLifecycleChange.mock.lastCall?.[0]).toMatchObject({ status: 'working', phase: 'preparing preview' })
+    await advance()
+    expect(onLifecycleChange.mock.lastCall?.[0]).toMatchObject({ status: 'working', progress: 0.42, phase: 'transcoding' })
+    await act(async () => { finish(finished) })
+    expect(screen.getByRole('status').textContent).toBe('Preparing preview')
+    expect(onLifecycleChange.mock.lastCall?.[0]).toMatchObject({ status: 'working', phase: 'loading preview' })
+    loadPending(view.container)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(onLifecycleChange.mock.lastCall?.[0]).toMatchObject({ status: 'done' })
+  })
+
+  it('shows a placeholder until the first effect-only result, then retains it through display toggles and replacement', async () => {
+    const view = render(<EffectPreview {...props} comparisonEnabled={false} />)
+    expect(screen.queryByLabelText('Original preview')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Preparing preview')
+    expect(screen.getByRole('button', { name: 'Pause preview' })).toHaveProperty('disabled', true)
+    await advance()
+    const pending = view.container.querySelector('[data-preview-pair][aria-hidden="true"]')!
+    const result = pending.querySelector<HTMLVideoElement>('video[aria-label="Preview video"]')!
+    // The processed frame is usable even if its hidden reference is still decoding.
+    Object.defineProperty(result, 'readyState', { configurable: true, value: 2 })
+    fireEvent.loadedData(result)
+    expect(shownResult(view.container)).toBe(result)
+    expect(result.classList.contains('preview-comparison-result')).toBe(false)
+    expect(screen.queryByRole('slider', { name: 'Original and preview split' })).toBeNull()
+
+    view.rerender(<EffectPreview {...props} />)
+    expect(shownResult(view.container)).toBe(result)
+    expect(screen.getByLabelText('Original preview')).toBeTruthy()
+    expect(screen.getByRole('slider', { name: 'Original and preview split' })).toBeTruthy()
+    expect(mocks.process).toHaveBeenCalledOnce()
+
+    view.rerender(<EffectPreview {...props} intensity={0.9} comparisonEnabled={false} />)
+    expect(shownResult(view.container)).toBe(result)
+    expect(screen.queryByLabelText('Original preview')).toBeNull()
+    expect(screen.getByRole('status').textContent).toContain('showing previous result')
+    await advance()
+    expect(shownResult(view.container)).toBe(result)
+    loadPending(view.container)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-3')
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('starts the first preview immediately and coalesces subsequent slider edits', async () => {
+    const view = render(<EffectPreview {...props} />)
+    await advance(0)
+    expect(mocks.process).toHaveBeenCalledOnce()
+    loadPending(view.container)
+    view.rerender(<EffectPreview {...props} intensity={0.8} />)
+    await advance(50)
+    view.rerender(<EffectPreview {...props} intensity={0.9} />)
+    await advance(120)
+    expect(mocks.process).toHaveBeenCalledTimes(2)
+    expect(mocks.process.mock.calls[1][1]).toMatchObject({ intensity: 0.9, compression: 8, preview: true, trim: { start: 4, end: 6 }, maxDimension: 360, keepAudio: false })
+    loadPending(view.container)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-3')
   })
 
   it('invalidates a completed preview when compression changes without altering effect amount', async () => {

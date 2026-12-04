@@ -30,27 +30,34 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); Reflect.deleteProperty(window, '__TAURI_INTERNALS__') })
 
-async function renderResult() {
+async function openDesktopEditor() {
   render(<MoshApp />)
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Install and restart' })).toBeTruthy())
+  await screen.findByText('Install and restart', { selector: 'button' }, { timeout: 4000 })
   const input = document.querySelector('input[type=file]')!
   fireEvent.change(input, { target: { files: [new File(['clip'], 'clip.mp4', { type: 'video/mp4' })] } })
   await screen.findByRole('spinbutton', { name: 'Section in' })
-  fireEvent.click(screen.getByRole('button', { name: 'Mosh' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'save…' })).toBeTruthy())
 }
+const installButton = () => screen.getByRole('button', { name: 'Install and restart' }) as HTMLButtonElement
+const exportFile = () => fireEvent.click(screen.getByRole('button', { name: 'Export' }))
 
 describe('safe installation with real desktop app state', () => {
-  it('keeps an unsaved result protected when the native Save dialog is cancelled', async () => {
-    mocks.save.mockResolvedValue(null)
-    await renderResult()
-    expect((screen.getByRole('button', { name: 'Install and restart' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'save…' }))
+  it('locks during the native location picker and cancels without rendering, writing or consuming a take', async () => {
+    let cancel!: (path: null) => void
+    mocks.save.mockReturnValueOnce(new Promise<null>(resolve => { cancel = resolve }))
+    await openDesktopEditor()
+    await act(async () => { mocks.menu({ payload: 'export' }); mocks.menu({ payload: 'export' }) })
     await waitFor(() => expect(mocks.save).toHaveBeenCalledOnce())
-    await act(async () => {})
+    expect(installButton().disabled).toBe(true)
+    expect(mocks.process).not.toHaveBeenCalled()
+    await act(async () => { cancel(null) })
+    expect(mocks.process).not.toHaveBeenCalled()
     expect(mocks.invoke.mock.calls.some(([command]) => command === 'write_file')).toBe(false)
-    expect((screen.getByRole('button', { name: 'Install and restart' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(installButton().disabled).toBe(false)
     expect(mocks.install).not.toHaveBeenCalled()
+    mocks.save.mockResolvedValue('/tmp/result.mp4')
+    exportFile()
+    await screen.findByRole('button', { name: 'current · 1' })
+    expect(mocks.save.mock.calls.map(([options]) => options.defaultPath)).toEqual(['dmosh-bloom-take-1.mp4', 'dmosh-bloom-take-1.mp4'])
   })
 
   it('unblocks installation only after the chosen file is written successfully', async () => {
@@ -58,15 +65,15 @@ describe('safe installation with real desktop app state', () => {
     let finishSave!: () => void
     const written = new Promise<void>((resolve) => { finishSave = resolve })
     mocks.invoke.mockImplementation(async (command: string) => command === 'write_file' ? written : command === 'updater_enabled' ? true : { mode: 'licensed', remaining: 0 })
-    await renderResult()
-    fireEvent.click(screen.getByRole('button', { name: 'save…' }))
+    await openDesktopEditor()
+    exportFile()
     await waitFor(() => expect(mocks.invoke.mock.calls.some(([command]) => command === 'write_file')).toBe(true))
-    expect((screen.getByRole('button', { name: 'Install and restart' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(installButton().disabled).toBe(true)
     await act(async () => { finishSave() })
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Install and restart' }) as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByRole('button', { name: 'Install and restart' }))
+    await waitFor(() => expect(installButton().disabled).toBe(false))
+    fireEvent.click(installButton())
     expect(mocks.install).toHaveBeenCalledOnce()
-    await act(async () => { mocks.menu({ payload: 'mosh' }); mocks.menu({ payload: 'save' }); mocks.menu({ payload: 'open' }) })
+    await act(async () => { mocks.menu({ payload: 'export' }); mocks.menu({ payload: 'save' }); mocks.menu({ payload: 'open' }) })
     expect(mocks.process).toHaveBeenCalledOnce()
     expect(mocks.save).toHaveBeenCalledOnce()
   })
@@ -77,11 +84,11 @@ describe('safe installation with real desktop app state', () => {
       if (command === 'write_file') throw new Error('Disk is full')
       return command === 'updater_enabled' ? true : { mode: 'licensed', remaining: 0 }
     })
-    await renderResult()
-    fireEvent.click(screen.getByRole('button', { name: 'save…' }))
-    await waitFor(() => expect(screen.getByText('Disk is full')).toBeTruthy())
-    expect((screen.getByRole('button', { name: 'Install and restart' }) as HTMLButtonElement).disabled).toBe(true)
+    await openDesktopEditor()
+    exportFile()
+    await screen.findByText('Disk is full')
+    expect(installButton().disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'reset' }))
-    expect((screen.getByRole('button', { name: 'Install and restart' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(installButton().disabled).toBe(false)
   })
 })

@@ -173,9 +173,7 @@ fn build_menu<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &MenuItem::with_id(handle, "open", "Open Clip…", true, Some("CmdOrCtrl+O"))?,
-            &MenuItem::with_id(handle, "save", "Save Result…", true, Some("CmdOrCtrl+S"))?,
-            &PredefinedMenuItem::separator(handle)?,
-            &MenuItem::with_id(handle, "mosh", "Mosh", true, Some("CmdOrCtrl+Enter"))?,
+            &MenuItem::with_id(handle, "export", "Export…", true, Some("CmdOrCtrl+S"))?,
         ],
     )?;
     let edit = Submenu::with_items(
@@ -235,7 +233,7 @@ pub fn run() {
                 dock_icon::replay(app);
                 return;
             }
-            if matches!(id, "open" | "save" | "mosh" | "github" | "sponsor" | "check-updates") {
+            if matches!(id, "open" | "export" | "github" | "sponsor" | "check-updates") {
                 let _ = app.emit("menu", id);
             }
         })

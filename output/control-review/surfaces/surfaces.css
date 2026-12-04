@@ -1,0 +1,62 @@
+:root {
+  color-scheme: light;
+  font: 15px/1.45 'IBM Plex Sans', system-ui, sans-serif;
+  color: #212121;
+  background: #fafafa;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body, figure, h1, h2, fieldset, p { margin: 0; }
+a { color: inherit; text-underline-offset: .22em; }
+header {
+  min-height: 54px; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 9px clamp(16px, 3.4vw, 60px); border-bottom: 1px solid #dadada; background: white;
+}
+h1 { font-size: 16px; font-weight: 400; }
+h1 a { font-weight: 650; text-decoration: none; }
+nav, figcaption { display: flex; gap: 18px; align-items: baseline; }
+nav, figcaption a { font: 12px var(--mono); }
+main {
+  max-width: 1640px; margin: 0 auto; display: grid; grid-template-columns: minmax(264px, .32fr) minmax(0, 1fr);
+  gap: clamp(22px, 3.4vw, 60px); align-items: start; padding: clamp(20px, 3.4vw, 54px);
+}
+h2 { font: 500 14px/1.3 var(--mono); color: #383838; }
+.front { justify-self: start; max-width: 100%; }
+.front-top, figcaption { margin-bottom: 16px; }
+.front-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.platform select { font: 12px var(--mono); padding: 3px 4px; background: transparent; border: 1px solid #c7c7c7; color: inherit; }
+.face { position: relative; width: min(264px, 100%); aspect-ratio: 264 / 284; }
+#drawing, #drawing svg, fieldset { position: absolute; inset: 0; width: 100%; height: 100%; }
+fieldset { padding: 0; border: 0; min-width: 0; pointer-events: none; }
+.row, .slide, #save { position: absolute; display: block; padding: 0; margin: 0; border: 0; color: inherit; background: transparent; }
+.row { left: 4.54545%; width: 90.9091%; height: 11.2676%; pointer-events: auto; }
+.row:nth-of-type(1) { top: 11.2676%; }
+.row:nth-of-type(2) { top: 22.5352%; }
+.row:nth-of-type(3) { top: 33.8028%; }
+.slide { left: 6.0606%; top: 58.8028%; width: 87.8788%; height: 12.6761%; }
+.row input, .slide input { display: block; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+/* Match the native draggable extent to the modeled thumb's optical center. */
+.slide input { appearance: none; background: transparent; touch-action: pan-y; }
+.slide input::-webkit-slider-thumb { appearance: none; width: 16px; height: 24px; border: 0; }
+.slide input::-moz-range-thumb { width: 16px; height: 24px; border: 0; }
+#save { left: 4.54545%; top: 81.6901%; width: 90.9091%; height: 14.0845%; cursor: pointer; }
+:where(a,button):focus-visible, .row:has(:focus-visible), .slide:has(:focus-visible) {
+  outline: 2px solid #333; outline-offset: 2px;
+}
+#save-hint { margin: 9px 0 0; max-width: 264px; color: #626262; font: 11px/1.55 var(--mono); }
+#status { display: block; max-width: 264px; font: 11px/1.55 var(--mono); overflow-wrap: anywhere; }
+figcaption { justify-content: space-between; }
+figcaption button { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: .22em; cursor: pointer; }
+.model-view { position: relative; aspect-ratio: 1280 / 870; background: #f8f9f6; }
+.model-view video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+figure img { display: block; width: 100%; height: auto; }
+.sr { position: absolute; clip-path: inset(50%); overflow: hidden; width: 1px; height: 1px; }
+@media (max-width: 740px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  .front { width: min(264px, 100%); }
+  header { flex-wrap: wrap; }
+}
+@media (forced-colors: active) {
+  .face { forced-color-adjust: none; }
+  :where(a,button):focus-visible, .row:has(:focus-visible), .slide:has(:focus-visible) { outline-color: Highlight; }
+}

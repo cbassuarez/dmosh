@@ -1,5 +1,6 @@
-import { useId } from 'react'
+import { useId, useRef, type PointerEvent } from 'react'
 import { normalizeDetent, type ControlTick, type SliderDemo } from './effectControls'
+import './detentedSlider.css'
 
 interface Props {
   label: string
@@ -18,9 +19,54 @@ interface Props {
 
 export default function DetentedSlider({ label, value, min, max, step, ticks, valueText, description, ariaValueText, disabled, demo, onChange }: Props) {
   const id = useId()
+  const drag = useRef<{ pointer: number; start: number; index: number; offset: number } | null>(null)
   const current = normalizeDetent(value, min, max, step)
   const percent = (unit: number) => (unit - min) / (max - min) * 100
+  const steps = Math.round((max - min) / step)
   const visibleTicks = ticks.filter((tick) => tick.value >= min && tick.value <= max)
+
+  function geometry(event: PointerEvent<HTMLInputElement>) {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    return { x: event.clientX - bounds.left - 6, width: Math.max(1, bounds.width - 12) }
+  }
+  function scrub(event: PointerEvent<HTMLInputElement>, initial = false) {
+    const held = drag.current
+    if (!held || held.pointer !== event.pointerId) return
+    const { x, width } = geometry(event)
+    const position = Math.max(0, Math.min(steps, (x - held.offset) * steps / width))
+    // Crossing 55% advances; crossing back below 45% returns. Resting near
+    // the midpoint mustn't alternate two adjacent recipes and their previews.
+    let next = held.index
+    if (initial) next = Math.round(position)
+    else if (position >= next + .55) next = Math.floor(position + .45 + 1e-8)
+    else if (position <= next - .55) next = Math.ceil(position - .45 - 1e-8)
+    if (next !== held.index) {
+      held.index = next
+      onChange(normalizeDetent(min + step * next, min, max, step))
+    }
+  }
+  function press(event: PointerEvent<HTMLInputElement>) {
+    if (disabled || !event.isPrimary || event.button !== 0 || drag.current) return
+    event.preventDefault()
+    const input = event.currentTarget
+    input.focus({ preventScroll: true })
+    const { x, width } = geometry(event)
+    const thumb = input.parentElement?.querySelector<HTMLElement>('.detent-thumb')
+    const thumbBounds = thumb?.getBoundingClientRect()
+    const onThumb = thumbBounds ? event.clientX >= thumbBounds.left && event.clientX <= thumbBounds.right : false
+    const index = Math.round((current - min) / step)
+    drag.current = { pointer: event.pointerId, start: current, index, offset: onThumb ? x - index * width / steps : 0 }
+    input.setPointerCapture(event.pointerId)
+    if (!onThumb) scrub(event, true)
+  }
+  function release(event: PointerEvent<HTMLInputElement>, cancel = false) {
+    const held = drag.current
+    if (!held || held.pointer !== event.pointerId) return
+    if (!cancel) scrub(event)
+    drag.current = null
+    if (cancel && current !== held.start) onChange(held.start)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+  }
   return (
     <div>
       <div className="flex items-baseline justify-between gap-3 text-sm">
@@ -28,17 +74,21 @@ export default function DetentedSlider({ label, value, min, max, step, ticks, va
         <output htmlFor={id} className="font-mono tabular-nums text-neutral-800">{valueText}</output>
       </div>
       <div data-effect-demo={demo}>
-        <div className="relative mt-1 h-9">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-[6px] top-1/2 h-px bg-neutral-300" />
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-[6px] top-1/2">
+        <div className="detent-control relative mt-1 h-9" data-disabled={disabled || undefined}>
+          <div aria-hidden="true" className="detent-rail">
             {visibleTicks.map((tick) => (
               <span key={tick.value} data-detent={tick.value} className={`absolute w-px -translate-y-1/2 ${tick.label ? 'h-2' : 'h-1'}`} style={{ left: `${percent(tick.value)}%`, background: tick.value === current ? 'var(--accent)' : '#a3a3a3' }} />
             ))}
+            <span className="detent-thumb" style={{ left: `${percent(current)}%` }} />
           </div>
           <input id={id} type="range" aria-label={label} aria-valuetext={ariaValueText ?? valueText} aria-describedby={description ? `${id}-description` : undefined}
             min={min} max={max} step={step} value={current} disabled={disabled}
+            onPointerDown={press} onPointerMove={event => scrub(event)} onPointerUp={event => release(event)}
+            onPointerCancel={event => release(event, true)} onLostPointerCapture={event => {
+              if (drag.current?.pointer === event.pointerId) drag.current = null
+            }}
             onChange={(event) => onChange(normalizeDetent(event.currentTarget.valueAsNumber, min, max, step))}
-            className="dmosh-range relative block h-9 w-full cursor-pointer appearance-none bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-600 disabled:cursor-not-allowed disabled:opacity-40" />
+            className="detent-input relative block h-9 w-full cursor-pointer appearance-none bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-600 disabled:cursor-not-allowed" />
         </div>
         <div aria-hidden="true" className="relative mx-[6px] h-5 font-mono text-sm leading-none text-neutral-500">
           {visibleTicks.filter((tick) => tick.label).map((tick) => (

@@ -320,8 +320,9 @@ export async function datamosh(
 
   const prepared = await prepareMoshSource(ff, inputs[0], maxDim, trim, (r, p) => onProgress?.(r * 0.35, p))
   const extractingMotion = options.effect === 'motionExtraction'
-  const timeline = options.frameRange || extractingMotion ? await inspectFrameTimeline(prepared.file) : undefined
-  const interval = options.frameRange ?? (extractingMotion && timeline ? { in: 0, out: timeline.timestamps.length } : undefined)
+  const timedPreview = options.preview && trim && !options.range && !options.mask
+  const timeline = options.frameRange || extractingMotion || timedPreview ? await inspectFrameTimeline(prepared.file) : undefined
+  const interval = options.frameRange ?? (timeline ? { in: 0, out: timeline.timestamps.length } : undefined)
   const preparationPhase = extractingMotion ? 'Extracting motion' : 'Transcoding'
   onProgress?.(0.35, preparationPhase)
   const { head, chunks } = await transcodeToChunks(
@@ -356,6 +357,7 @@ export async function datamosh(
   const composite = options.mask || interval || options.preview || options.comparison
     ? await prepareSelectionComposite(ff, prepared.file, chunks, output, head, maxDim, prepared.color, {
       mask: options.mask, interval, decodePrefix,
+      previewStartTime: options.preview && timeline ? timeline.startTime ?? 0 : undefined,
       timing: timeline && runs ? origins => sectionTiming(timeline, origins, runs) : undefined,
     })
     : undefined

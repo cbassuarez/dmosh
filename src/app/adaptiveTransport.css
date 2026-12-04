@@ -1,0 +1,62 @@
+/* Each visible mark is a stencil over the already-composited picture. This
+   also follows wipes and overlays without reading or copying video frames. */
+.preview-transport-clock { position: relative; line-height: 1.35; }
+.preview-transport-clock > svg { position: absolute; width: 0; height: 0; }
+.preview-transport-clock[data-time]::before { content: attr(data-time); }
+.transport-seek { position: relative; display: flex; flex: 1; min-width: 12px; margin: 0 6px; }
+.preview-comparison-transport .transport-seek > input, .monitor .transport-seek > #position { width: 100%; margin: 0; }
+.transport-seek-ink { display: none; }
+
+@supports ((backdrop-filter: invert(1)) or (-webkit-backdrop-filter: invert(1))) {
+  @media (forced-colors: none) {
+    :is(.preview-comparison-transport, .monitor .transport) {
+      --transport-contrast: grayscale(1) brightness(1.1) contrast(240) invert(1);
+    }
+    :is(.preview-comparison-transport, .monitor .transport) :is(.play-pause, .preview-light),
+    :is(.preview-comparison-transport, .monitor .transport) button:active > .play-pause {
+      filter: none;
+    }
+    :is(.preview-comparison-transport, .monitor .transport) .play-pause > i,
+    .preview-comparison-transport .preview-light-core,
+    .preview-comparison-transport button[data-ink]::after,
+    .monitor .keys button[data-ink]::after,
+    .preview-transport-clock[data-time]::after {
+      background: transparent;
+      -webkit-backdrop-filter: var(--transport-contrast);
+      backdrop-filter: var(--transport-contrast);
+    }
+    .preview-transport-clock[data-time]::before { color: transparent; text-shadow: none; }
+    .preview-transport-clock text { stroke: white; stroke-width: .24px; }
+    .preview-transport-clock[data-time]::after {
+      content: ''; position: absolute; inset: 0;
+      -webkit-mask: var(--clock-mask);
+      mask: var(--clock-mask);
+    }
+    .transport-seek > input { opacity: 0; }
+    .transport-seek:has(:focus-visible) { outline: 1px solid white; box-shadow: 0 0 0 2px #222; }
+    /* A single stencil prevents the playhead from inverting the already
+       inverted rail where they intersect. The native range stays interactive. */
+    .transport-seek-ink {
+      display: block; position: absolute; inset: 0; pointer-events: none;
+      --seek-mask: linear-gradient(black, black) center / 100% 2px no-repeat,
+        linear-gradient(black, black) var(--seek-position, 0%) center / 6px 12px no-repeat;
+      -webkit-mask: var(--seek-mask);
+      mask: var(--seek-mask);
+      -webkit-backdrop-filter: var(--transport-contrast);
+      backdrop-filter: var(--transport-contrast);
+    }
+    :is(.preview-comparison-transport, .monitor .keys) button[data-ink] { position: relative; }
+    :is(.preview-comparison-transport, .monitor .keys) button[data-ink] > svg { visibility: hidden; }
+    :is(.preview-comparison-transport, .monitor .keys) button[data-ink]::after {
+      content: ''; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px;
+      -webkit-mask: var(--ink-shape) center / contain no-repeat;
+      mask: var(--ink-shape) center / contain no-repeat;
+      pointer-events: none;
+    }
+    [data-ink=volume] { --ink-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 5 6 9H3v6h3l5 4zM15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14'/%3E%3C/svg%3E"); }
+    [data-ink=mute] { --ink-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 5 6 9H3v6h3l5 4zM16 9l6 6m0-6-6 6'/%3E%3C/svg%3E"); }
+    [data-ink=fullscreen] { --ink-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5'/%3E%3C/svg%3E"); }
+    [data-ink=previous] { --ink-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 3h2v10H2zm11 0L5 8l8 5z'/%3E%3C/svg%3E"); }
+    [data-ink=next] { --ink-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M12 3h2v10h-2zM3 3l8 5-8 5z'/%3E%3C/svg%3E"); }
+  }
+}

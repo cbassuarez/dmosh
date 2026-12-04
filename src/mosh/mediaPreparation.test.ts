@@ -34,15 +34,18 @@ beforeEach(() => clearPreparedSources())
 afterEach(() => { clearPreparedSources(); vi.useRealTimers(); listeners.clear() })
 
 describe('selected source preparation', () => {
-  it('shares the phone decode between a360px preview and960px export, while selecting the correct source seconds', async () => {
+  it('caches a preview-size decode and prepares export resolution only on request', async () => {
     const { ff, commands } = engine()
     const original = new File(['phone'], 'phone.mov', { type: 'video/quicktime' })
     const first = await prepareMoshSource(ff, original, 360, { start: 4, end: 6 })
-    const exported = await prepareMoshSource(ff, original, 960, { start: 4, end: 6 })
-    expect(exported).toBe(first)
+    expect(await prepareMoshSource(ff, original, 360, { start: 4, end: 6 })).toBe(first)
     expect(commands).toHaveLength(2)
+    expect(commands[1][commands[1].indexOf('-vf') + 1]).toContain("min(360,ih)")
+    const exported = await prepareMoshSource(ff, original, 960, { start: 4, end: 6 })
+    expect(exported).not.toBe(first)
+    expect(commands).toHaveLength(4)
     expect(commands[1].slice(0, 6)).toEqual(['-ss', '4', '-i', 'prepare-source.in', '-t', '2'])
-    expect(commands[1][commands[1].indexOf('-vf') + 1]).toContain("min(960,ih)")
+    expect(commands[3][commands[3].indexOf('-vf') + 1]).toContain("min(960,ih)")
     expect(first.hasAudio).toBe(true)
     expect(first.color).toBe('bt709')
   })

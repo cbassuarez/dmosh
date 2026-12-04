@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>dmosh · Control surfaces</title>
+  <script src="../sessionAccent.js"></script>
+  <link rel="stylesheet" href="surfaces.css">
+</head>
+<body>
+  <header>
+    <h1><a href="https://dmosh.com/">dmosh</a> / Control surfaces</h1>
+    <nav aria-label="Study files"><a href="export.png">Desktop Export detail ↗</a><a href="controls.blend" download>Blender scene ↗</a></nav>
+  </header>
+  <main>
+    <section class="front" aria-labelledby="front-title">
+      <div class="front-top">
+        <h2 id="front-title">At editor size</h2>
+        <label class="platform"><span class="sr">Platform</span><select id="platform"><option value="desktop">Desktop</option><option value="web">Web</option></select></label>
+      </div>
+      <div class="face">
+        <div id="drawing" aria-hidden="true"></div>
+        <fieldset id="rows">
+          <legend class="sr">Effect</legend>
+          <label class="row"><input type="radio" value="bloom" name="effect" aria-label="P-frame duplication"></label>
+          <label class="row"><input type="radio" value="shuffle" name="effect" aria-label="P-frame shuffle"></label>
+          <label class="row"><input type="radio" value="motionExtraction" name="effect" aria-label="Motion lens" checked></label>
+        </fieldset>
+        <label class="slide"><input id="parameter" type="range" aria-label="Frame offset" min="1" max="12" value="4" step="1"></label>
+        <button id="save" type="button" aria-label="Export" aria-describedby="save-hint"></button>
+      </div>
+      <p id="save-hint">Export this control face as an editable SVG.</p>
+      <span role="status" id="status"></span>
+    </section>
+    <figure>
+      <figcaption>
+        <h2>Blender model</h2>
+        <nav aria-label="Model views"><button id="show-motion" type="button" aria-controls="travel">Play motion</button><a href="controls.png">Full-size still ↗</a></nav>
+      </figcaption>
+      <div class="model-view">
+        <a id="still" href="controls.png" aria-label="Open the full-size Blender render"><img src="controls.png" width="1280" height="870" alt="Front and angled views of the light action key, recessed item selection and satin-aluminum slider thumb."></a>
+        <video id="travel" preload="none" muted playsinline hidden aria-label="Slider glide, item selection and Download key travel in Blender" src="travel.mp4"></video>
+      </div>
+    </figure>
+  </main>
+  <script src="face.js"></script>
+  <script src="interactions.js"></script>
+</body>
+</html>

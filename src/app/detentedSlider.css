@@ -1,0 +1,54 @@
+.detent-rail {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  left: 6px;
+  pointer-events: none;
+}
+.detent-rail::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px 0 auto;
+  height: 3px;
+  background: linear-gradient(#585b59, #919390);
+  box-shadow: 0 1px 0 #fff;
+}
+.detent-rail [data-detent] { top: 6px; }
+.detent-thumb {
+  position: absolute;
+  width: 16px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #70736e;
+  background: linear-gradient(165deg, #f6f6f3, #e3e4e1 40%, #b9bbb7);
+  box-shadow: inset .75px .75px 0 white, .5px 1px 0 #46494245;
+  transition: left 85ms cubic-bezier(.18, .74, .25, 1);
+}
+.detent-thumb::after {
+  content: '';
+  position: absolute;
+  inset: 1px calc(50% - 1px);
+  background: var(--accent, #555);
+  box-shadow: inset 0 -.5px 1px #0005, 0 0 0 .5px #555;
+}
+.detent-input {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  touch-action: pan-y;
+  -webkit-appearance: none;
+}
+.detent-input::-webkit-slider-runnable-track { background: transparent; }
+.detent-input::-moz-range-track, .detent-input::-moz-range-progress { background: transparent; }
+.detent-input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; opacity: 0; }
+.detent-input::-moz-range-thumb { width: 12px; height: 12px; border: 0; opacity: 0; }
+.detent-control[data-disabled] .detent-rail { opacity: .5; }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .detent-thumb { transition: none; }
+}
+@media (forced-colors: active) {
+  .detent-rail::before { forced-color-adjust: none; background: ButtonText; }
+  .detent-thumb { forced-color-adjust: none; background: ButtonFace; border-color: ButtonText; box-shadow: none; }
+  .detent-thumb::after { background: Highlight; }
+  .detent-rail [data-detent] { forced-color-adjust: none; background: GrayText !important; }
+}

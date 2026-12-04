@@ -5,6 +5,7 @@ import { describeEffectControl, fromIntensity } from './effectControls'
 
 export interface Take {
   id: number
+  renderKey: string
   url: string
   referenceUrl?: string
   recipe: Readonly<MoshOptions>

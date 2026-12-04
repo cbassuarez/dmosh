@@ -1,0 +1,223 @@
+.editor-workspace {
+  /* The same session hue supplies the liquid edge, bright body and pale
+     reflection. The surrounding panels and labels keep their neutral colors. */
+  --gel-edge: color-mix(in srgb, var(--accent) 58%, #191919);
+  --gel-body: color-mix(in srgb, var(--accent) 86%, white);
+  --gel-hot: color-mix(in srgb, var(--accent) 52%, white);
+  --gel-spill: color-mix(in srgb, var(--accent) 14%, transparent);
+  --gel-action-ink: color-mix(in srgb, var(--accent) 63%, #161616);
+  --gel-light:
+    radial-gradient(ellipse at 32% 21%, var(--gel-hot) 0%, transparent 28%),
+    radial-gradient(ellipse at 65% 66%, var(--gel-body) 0%, var(--accent) 55%, var(--gel-edge) 96%);
+  --gel-tail: 400ms;
+}
+@supports (color: oklch(from red min(l, .51) c h)) {
+  .editor-workspace { --gel-action-ink: oklch(from var(--accent) min(l, .51) c h); }
+}
+
+.gel-effect-bank { border: 1px solid #d2d3d0; }
+.gel-effect {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 32px;
+  font-size: 13px;
+  text-align: left;
+  color: #3c3e3b;
+  background: linear-gradient(#c2c4bf, #ebede7 20%, #e4e5e0);
+}
+.gel-effect-cap {
+  position: absolute;
+  inset: .5px .5px 2px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  background: linear-gradient(160deg, #fafaf9, #f1f1ee);
+  box-shadow: inset 0 1px 0 #fff, inset 0 -1px 0 #ddddda;
+  transform: translateY(0);
+  transition: transform 110ms cubic-bezier(.18,.74,.25,1), box-shadow 110ms ease-out;
+}
+.gel-effect:hover:enabled .gel-effect-cap { box-shadow: inset 0 1px 0 #fff, inset 0 -1px 0 #c6c8c2, inset 0 0 0 32px #36393206; }
+.gel-effect[aria-pressed='true'] .gel-effect-cap {
+  transform: translateY(1.5px);
+  box-shadow: inset 0 1px 0 #979a94, inset 1px 0 0 #cccec7, inset 0 0 0 32px #3437310c;
+  font-weight: 600;
+  color: #20221f;
+}
+.gel-effect:active:enabled .gel-effect-cap {
+  transform: translateY(1.9px);
+  box-shadow: inset 0 1px 0 #868980, inset 0 0 0 32px #33352f11;
+}
+.gel-effect:disabled .gel-effect-cap { color: #70726d; }
+.gel-effect:focus-visible { z-index: 1; outline: 2px solid currentColor; outline-offset: -1px; }
+.gel-lamp {
+  position: relative;
+  display: block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: #c7c7c7;
+}
+.gel-lamp::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--gel-light);
+  box-shadow: inset 0 0 0 .5px var(--gel-edge);
+  opacity: 0;
+  transition: opacity var(--gel-tail) cubic-bezier(.12,.8,.22,1);
+}
+.gel-effect[aria-pressed='true'] .gel-lamp::before { opacity: 1; transition-duration: 0s; }
+
+/* The filter lives outside the stencilled surface so spill follows the glyph. */
+.gel-symbol {
+  display: inline-block;
+  flex: none;
+  width: var(--gel-size, 16px);
+  height: var(--gel-size, 16px);
+  vertical-align: middle;
+}
+.gel-symbol::before {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: currentColor;
+  -webkit-mask: var(--gel-glyph) center / contain no-repeat;
+  mask: var(--gel-glyph) center / contain no-repeat;
+}
+.gel-symbol-on::before, .gel-tool[aria-pressed='true'] .gel-symbol::before { background: var(--gel-light); }
+.gel-download {
+  --gel-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M7 1v8.4M4 6.35l3 3.05 3-3.05M1.5 10.3v2h11v-2'/%3E%3C/svg%3E");
+}
+.gel-send {
+  --gel-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='black' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='m5 8.65 6.5-6.55m-4.1 0h4.1v4.1M1 9.7v2.6h11V9.7'/%3E%3C/svg%3E");
+}
+.gel-mask {
+  --gel-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M3 7V5a2 2 0 0 1 2-2h2m10 0h2a2 2 0 0 1 2 2v2m0 10v2a2 2 0 0 1-2 2h-2m-10 0H5a2 2 0 0 1-2-2v-2'/%3E%3C/svg%3E");
+}
+.gel-compare {
+  --gel-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Cpath d='M12 3v18'/%3E%3C/svg%3E");
+}
+.gel-export {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid #999b95;
+  background: linear-gradient(#82847d, #aaa9a4 14%, #a6a5a0);
+  color: #292b28;
+  font-size: 13px;
+  font-weight: 600;
+}
+.gel-export-cap {
+  position: absolute;
+  inset: 1px 1px 2px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  background: linear-gradient(165deg, #f7f5ef, #efede7 25%, #dedcd6);
+  box-shadow: inset 1px 1px 0 #ffffffe6, inset -1px -1px 0 #999a9375, 0 1px 0 #797b73;
+  transform: translateY(0);
+  transition: transform 105ms cubic-bezier(.18,.74,.25,1), box-shadow 105ms ease-out;
+}
+.gel-export[data-phase='proud']:enabled .gel-export-cap {
+  transform: translateY(-1px);
+  box-shadow: inset 1px 1px 0 white, inset -1px -1px 0 #95978eaa, 0 2px 0 #8e9087;
+}
+.gel-export[data-phase='down'] .gel-export-cap {
+  transform: translateY(1.5px);
+  box-shadow: inset 0 1px 0 #a9aaa3, inset 1px 0 0 #c9cac1, inset 0 0 0 40px #45463f0c;
+  transition-duration: 60ms;
+}
+.gel-export:focus-visible { outline: 2px solid #303030; outline-offset: 2px; }
+.gel-export:disabled:not([aria-busy='true']) { border-color: #c8c9c4; color: #656761; }
+.gel-export:disabled:not([aria-busy='true']) .gel-export-cap { background: #f1f1ee; }
+.gel-export-light .gel-symbol::before { background: linear-gradient(var(--gel-action-ink, #45483f), color-mix(in srgb, var(--gel-action-ink, #45483f) 82%, black)); }
+.gel-export:disabled:not([aria-busy='true']) .gel-symbol::before { background: #82847d; }
+.gel-export-light { position: relative; display: grid; place-items: center; }
+.gel-export-light > * { grid-area: 1 / 1; }
+.gel-export[aria-busy='true'] .gel-symbol { opacity: 0; transition: opacity 140ms ease-in; }
+.gel-export-spinner { color: var(--gel-action-ink, #50524a); }
+@media (prefers-reduced-motion: no-preference) {
+  .gel-export-spinner { animation: gel-spin .9s linear infinite, gel-appear 140ms ease-out both; }
+}
+@keyframes gel-spin { to { transform: rotate(1turn); } }
+@keyframes gel-appear { from { opacity: 0; } }
+
+/* The white inspector only lights the mark that carries the value. */
+.gel-tool .gel-symbol { transition: filter var(--gel-tail) ease-out; }
+.gel-tool[aria-pressed='true'] .gel-symbol { filter: drop-shadow(0 0 6px var(--gel-spill)); }
+.gel-tool:disabled .gel-symbol, .gel-tool[aria-disabled='true'] .gel-symbol { filter: none; }
+.gel-check, .editor-workspace .section-options input {
+  position: relative;
+  display: inline-grid;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  appearance: none;
+  place-items: center;
+  border: 1px solid #a6a6a6;
+  background: white;
+  transition: box-shadow var(--gel-tail) ease-out;
+}
+.gel-check::before, .editor-workspace .section-options input::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: var(--gel-light);
+  box-shadow: inset 0 0 0 .5px var(--gel-edge);
+  opacity: 0;
+  transition: opacity var(--gel-tail) ease-out;
+}
+.peer:checked + .gel-check, [aria-pressed='true'] > .gel-check, .editor-workspace .section-options input:checked {
+  border-color: #5b5b5b;
+  box-shadow: 0 0 6px var(--gel-spill);
+}
+.peer:checked + .gel-check::before, [aria-pressed='true'] > .gel-check::before, .editor-workspace .section-options input:checked::before {
+  opacity: 1;
+  transition-duration: 0s;
+}
+.editor-workspace .section-options input:focus-visible { outline: 2px solid #3d3d3d; outline-offset: 2px; }
+.editor-workspace .section-options input:disabled { opacity: .5; }
+.gel-chip { transition: border-color var(--gel-tail), box-shadow var(--gel-tail); }
+.gel-chip[aria-pressed='true'] { font-weight: 600; box-shadow: inset 0 -1px var(--gel-body); }
+.editor-workspace .dmosh-range::-webkit-slider-thumb {
+  background: var(--gel-light);
+  box-shadow: inset 0 0 0 1px var(--gel-edge);
+  transition: box-shadow var(--gel-tail) ease-out;
+}
+.editor-workspace .dmosh-range::-moz-range-thumb {
+  background: var(--gel-light);
+  box-shadow: inset 0 0 0 1px var(--gel-edge);
+  transition: box-shadow var(--gel-tail) ease-out;
+}
+.editor-workspace .dmosh-range:is(:active, :focus-visible)::-webkit-slider-thumb { box-shadow: inset 0 0 0 1px var(--gel-edge), 0 0 6px var(--gel-spill); }
+.editor-workspace .dmosh-range:is(:active, :focus-visible)::-moz-range-thumb { box-shadow: inset 0 0 0 1px var(--gel-edge), 0 0 6px var(--gel-spill); }
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .gel-lamp, .gel-export-light .gel-symbol { filter: none !important; }
+  .gel-lamp::before, .gel-tool .gel-symbol, .gel-export[aria-busy='true'] .gel-symbol, .gel-chip,
+  .gel-check, .gel-check::before, .editor-workspace .section-options input, .editor-workspace .section-options input::before,
+  .gel-effect-cap, .gel-export-cap { transition: none; }
+  .editor-workspace .dmosh-range::-webkit-slider-thumb { transition: none; }
+  .editor-workspace .dmosh-range::-moz-range-thumb { transition: none; }
+}
+@media (forced-colors: active) {
+  .gel-effect, .gel-export { background: Canvas; border: 1px solid ButtonText; }
+  .gel-effect-cap, .gel-export-cap { background: ButtonFace; color: ButtonText; box-shadow: none; }
+  .gel-effect[aria-pressed='true'] .gel-effect-cap { color: Highlight; border-inline-start: 2px solid Highlight; }
+  .gel-export-light .gel-symbol::before { forced-color-adjust: none; background: ButtonText; }
+  .gel-lamp { border: 1px solid ButtonText; background: Canvas; }
+  .gel-effect[aria-pressed='true'] .gel-lamp, .gel-check::before, .editor-workspace .section-options input::before {
+    forced-color-adjust: none; background: Highlight;
+  }
+  .gel-lamp::before { display: none; }
+  .gel-symbol::before, .gel-tool[aria-pressed='true'] .gel-symbol::before { forced-color-adjust: none; background: ButtonText; }
+  .gel-export:disabled:not([aria-busy='true']) .gel-symbol::before { background: GrayText; }
+  .gel-effect:focus-visible, .gel-export:focus-visible { outline-color: Highlight; }
+  .editor-workspace .dmosh-range::-webkit-slider-thumb { forced-color-adjust: none; background: ButtonText; }
+  .editor-workspace .dmosh-range::-moz-range-thumb { forced-color-adjust: none; background: ButtonText; }
+}
