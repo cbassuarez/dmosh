@@ -28,6 +28,7 @@ import './gelControls.css'
 import { EmptyClipPanel, FilmGrid, MobileDock, MobileTopBar, RenderPanel, TakePanel, TuneHeader, VideoPickButton } from './MobileEditor'
 import { useMobileLayout, useUniformFit, type MobileTab } from './mobileLayout'
 import { effectValueText } from './effectControls'
+import { MoshSprite } from './sprite/MoshSprite'
 
 type Status = 'idle' | 'choosing' | 'working' | 'saving' | 'done' | 'error'
 type View = 'preview' | 'b' | 'output' | 'kept' | 'compare'
@@ -1100,23 +1101,6 @@ function ActivityReadout({ value }: { value?: Readout }) {
       {value?.busy && <LoaderCircle size={12} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" />}
       <span role="status" aria-label="Editor activity" className="min-w-0">{value?.message}</span>
       {percent !== undefined && <span role="progressbar" aria-label="Processing progress" aria-valuenow={percent} className="tabular-nums text-neutral-400">{percent}%</span>}
-    </div>
-  )
-}
-
-// A small datamosh mascot — a little monitor that blinks and occasionally
-// glitches (RGB-split). Pure CSS/SVG, sits in the empty viewport for a bit of vibe.
-function MoshSprite() {
-  return (
-    <div className="dmosh-sprite" aria-hidden>
-      <svg width="84" height="84" viewBox="0 0 32 32" fill="none">
-        <rect x="4" y="6" width="24" height="17" rx="3" stroke="var(--accent)" strokeWidth="1.5" fill="rgba(255,255,255,0.04)" />
-        <rect className="eye" x="11" y="12" width="3" height="4" rx="1" fill="#e5e5e5" />
-        <rect className="eye" x="18" y="12" width="3" height="4" rx="1" fill="#e5e5e5" />
-        <rect x="13" y="19" width="6" height="1.6" rx="0.8" fill="#a1a1aa" />
-        <rect x="14.5" y="23" width="3" height="3" fill="var(--accent)" />
-        <rect x="10" y="26" width="12" height="1.6" rx="0.8" fill="#52525b" />
-      </svg>
     </div>
   )
 }

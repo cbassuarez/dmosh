@@ -1,5 +1,6 @@
 mod license;
 mod dock_icon;
+mod form_factor;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -69,6 +70,12 @@ async fn stage_source(request: Request<'_>, sources: State<'_, Sources>) -> Resu
     std::fs::write(dir.join("source"), bytes).map_err(|e| e.to_string())?;
     sources.staged.lock().map_err(|_| "source registry unavailable")?.insert(id.clone(), dir);
     Ok(id)
+}
+
+/// Laptop or desktop, asked of the OS; picks the empty-state mascot.
+#[tauri::command]
+fn form_factor() -> &'static str {
+    form_factor::detect().as_str()
 }
 
 #[tauri::command]
@@ -343,7 +350,7 @@ pub fn run() {
         })
         .manage(Sources::new())
         .manage(Jobs::default())
-        .invoke_handler(tauri::generate_handler![mosh, stage_source, release_source, cancel_mosh, write_file, license_status, activate, updater_enabled])
+        .invoke_handler(tauri::generate_handler![mosh, stage_source, release_source, cancel_mosh, write_file, license_status, activate, updater_enabled, form_factor])
         .build(tauri::generate_context!())
         .expect("error while building dmosh")
         .run(|app, event| {
