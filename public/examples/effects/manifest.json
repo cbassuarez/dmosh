@@ -1,0 +1,642 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-04T07:04:20.315Z",
+  "credit": {
+    "title": "Flower field",
+    "creator": "Sebastian Suarez-Solis",
+    "license": "User-owned footage, used with permission"
+  },
+  "generator": "scripts/make-effect-gallery.mjs",
+  "sourceCommit": "a774b143bc74636847d04e1ae8fc67c108352631",
+  "original": {
+    "fileName": "IMG_0456.MOV",
+    "bytes": 27236129,
+    "sha256": "a24c7a451e03ea18c2f6ed6bed5eb93df2164db47599d4eedeab753ba4b4d4a0",
+    "frames": 250,
+    "nominalFrameRate": 24,
+    "probe": {
+      "duration": 10.4167,
+      "color": {
+        "color_primaries": "bt2020",
+        "color_transfer": "arib-std-b67",
+        "color_space": "bt2020nc",
+        "color_range": "tv"
+      }
+    }
+  },
+  "normalization": {
+    "method": "Apple AVFoundation explicit BT.709 SDR composition, then 640×360 H.264; no frame omitted; nominal24fps timestamps assigned in order; silent, metadata removed, no orientation change",
+    "helper": "scripts/normalize-example-hdr.swift",
+    "intermediateSHA256": "a1a5e01df414d6c1e51f32457a83f5bd291a3f9b60930c34a845677b405aba45",
+    "intermediateFrames": 250,
+    "intermediateFrameRate": "150000/6251",
+    "sourceSHA256": "5e3c299ab1964253c547cf2ddb2b1af0638554d8440f17356a42004c76b5bb50"
+  },
+  "browser": "149.0.7827.55",
+  "engineSourceSHA256": {
+    "datamosh.ts": "e3cbe67f4ff7e9be6e620e7eeec5f74a45c698c7742602a56834260e354dea62",
+    "ops.ts": "21e595c95028fe01bceef44a8ac56deb6ab297d35a3bfe3e0bbb0e05e46c34e3",
+    "avi.ts": "c9464f85937adbbe87d7a37e445db02bd2c782fef1a49dc90a02658b59437b30",
+    "webcodecs.ts": "4c8eb7b19593e040fd3ff1f907e208abdd3bcb7c9f8d600fd342432247b8c828",
+    "mediaPreparation.ts": "8d44ba1b77e1656c9ce25e2f9784e0080d3c95f2716de3d497b678102de9f157",
+    "ffmpeg.ts": "b0cb6f460fc06c0c806d30fd6d9f792c6d0351ffd7d97c4c8b30a4678bc8742c",
+    "processQueue.ts": "fe4661f7adb26baabbbf9938996f8de80420661e5791576dc834762d1d36dc99",
+    "backend.ts": "95a24d5a3b394445e7734e5236bf7019fa1991dcd17055d49f47fe6e96e67d0a",
+    "codecCompression.ts": "7dd0e172f8cf104f0bd0d0f11eb9aaad76c8918bf04254b49bf3e2e4f37a9ba1",
+    "selectionComposite.ts": "f46b3681e23f21012f2662e075c7069569680a0af856571d46a3095cc43f72dc",
+    "selection.ts": "9a3d0b62b4e6bc5c3ca72b6e44746e2efce500f746e8cb25e104a5024225c467",
+    "renderArtifacts.ts": "b929c53c4a2e1e249da019350273450fee9894491b2bd8c62773b4da6d1f1d6b",
+    "frameTimeline.ts": "8c5ea5bf94f8dfdf819b6d8d91d45b57e786b7d611614bbe3821f0b9bbc0ac3f"
+  },
+  "comparison": {
+    "width": 1280,
+    "height": 360,
+    "perView": [
+      640,
+      360
+    ],
+    "originalLeft": true,
+    "sourcePlayback": "Original source plays chronologically at normal24fps; its final frame holds for longer results. It is never slowed to match an effect.",
+    "transitionException": "A=originalframes125–249; B=0–124. Before is the engine-generated clean reference following the exact retained transition frames on the output clock.",
+    "audioStreams": 0
+  },
+  "effects": [
+    {
+      "id": "shuffle",
+      "name": "P-frame shuffle",
+      "setting": "6-frame groups",
+      "options": {
+        "effect": "shuffle",
+        "intensity": 0.2857142857142857,
+        "compression": 6,
+        "maxDimension": 640,
+        "keepAudio": false,
+        "seed": 1836020584,
+        "range": {
+          "start": 0,
+          "end": 1
+        },
+        "dropI": true,
+        "dropP": false
+      },
+      "renderMs": 6818.39999999851,
+      "phases": [
+        "Preparing section",
+        "Transcoding",
+        "Moshing",
+        "Encoding",
+        "Done"
+      ],
+      "inputFrames": 250,
+      "outputFrames": 250,
+      "outputDuration": 10.416666666666666,
+      "beforePlayback": "Original source plays chronologically at normal24fps; its final frame holds for longer results. It is never slowed to match an effect.",
+      "heldSourceFrames": 0,
+      "previewStart": 2,
+      "previewDuration": 3,
+      "comparison": {
+        "file": "/examples/effects/shuffle-comparison.mp4",
+        "bytes": 2773914,
+        "sha256": "32b89539df880994b37eb4fe39a0b5fb17f497127df07008fbd70403ceeba950",
+        "width": 1280,
+        "height": 360,
+        "frameRate": "24/1",
+        "frames": 250,
+        "duration": 10.416667,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "preview": {
+        "file": "/examples/effects/shuffle-preview.mp4",
+        "bytes": 176163,
+        "sha256": "e5482d475d408eb5302ee022f2b421bb973f6b8adde52f100b7c8fe8a8b420a7",
+        "width": 320,
+        "height": 180,
+        "frameRate": "24/1",
+        "frames": 72,
+        "duration": 3,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "posterTime": 3.5,
+      "poster": {
+        "file": "/examples/effects/poster.jpg",
+        "bytes": 56426,
+        "sha256": "a88312b4b4675635e97ce6702b0bdddd8f7d7453d946288279e7763c6b55de1a",
+        "time": 3.5,
+        "width": 640,
+        "height": 360
+      }
+    },
+    {
+      "id": "bloom",
+      "name": "P-frame duplication",
+      "setting": "2× frame repetition",
+      "options": {
+        "effect": "bloom",
+        "intensity": 0,
+        "compression": 6,
+        "maxDimension": 640,
+        "keepAudio": false,
+        "seed": 1836020584,
+        "range": {
+          "start": 0,
+          "end": 1
+        },
+        "dropI": true,
+        "dropP": false
+      },
+      "renderMs": 7171.60000000149,
+      "phases": [
+        "Using prepared section",
+        "Transcoding",
+        "Moshing",
+        "Encoding",
+        "Done"
+      ],
+      "inputFrames": 250,
+      "outputFrames": 499,
+      "outputDuration": 20.791666666666668,
+      "beforePlayback": "Original source plays chronologically at normal24fps; its final frame holds for longer results. It is never slowed to match an effect.",
+      "heldSourceFrames": 249,
+      "previewStart": 4,
+      "previewDuration": 3,
+      "comparison": {
+        "file": "/examples/effects/bloom-comparison.mp4",
+        "bytes": 4758490,
+        "sha256": "d75f4e2de2879140aad988f00c94117c18e3f58cbea99c3da8e1eadedfa9d2d4",
+        "width": 1280,
+        "height": 360,
+        "frameRate": "24/1",
+        "frames": 499,
+        "duration": 20.791667,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "preview": {
+        "file": "/examples/effects/bloom-preview.mp4",
+        "bytes": 181504,
+        "sha256": "2b9f7088820d3725330af6a887f191c61f3eb32c63a439d430863b351003c38d",
+        "width": 320,
+        "height": 180,
+        "frameRate": "24/1",
+        "frames": 72,
+        "duration": 3,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "posterTime": 5.5
+    },
+    {
+      "id": "bloomBurst",
+      "name": "Peak-frame repeat",
+      "setting": "50 extra frames",
+      "options": {
+        "effect": "bloomBurst",
+        "intensity": 1,
+        "compression": 6,
+        "maxDimension": 640,
+        "keepAudio": false,
+        "seed": 1836020584,
+        "range": {
+          "start": 0,
+          "end": 1
+        },
+        "dropI": true,
+        "dropP": false
+      },
+      "renderMs": 4313.39999999851,
+      "phases": [
+        "Using prepared section",
+        "Transcoding",
+        "Moshing",
+        "Encoding",
+        "Done"
+      ],
+      "peakMotionFrame": {
+        "inputFrame": 1,
+        "bytes": 22590
+      },
+      "inputFrames": 250,
+      "outputFrames": 300,
+      "outputDuration": 12.5,
+      "beforePlayback": "Original source plays chronologically at normal24fps; its final frame holds for longer results. It is never slowed to match an effect.",
+      "heldSourceFrames": 50,
+      "previewStart": 0,
+      "previewDuration": 3,
+      "comparison": {
+        "file": "/examples/effects/bloomBurst-comparison.mp4",
+        "bytes": 2688866,
+        "sha256": "f8329d42f75fb3dbe4606bbfb91540328edb3a007d87f881e694884fc3156a76",
+        "width": 1280,
+        "height": 360,
+        "frameRate": "24/1",
+        "frames": 300,
+        "duration": 12.5,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "preview": {
+        "file": "/examples/effects/bloomBurst-preview.mp4",
+        "bytes": 107818,
+        "sha256": "828b27beff8310218681081f8e209254bc919b851e094e046f6c70b00099d9c0",
+        "width": 320,
+        "height": 180,
+        "frameRate": "24/1",
+        "frames": 72,
+        "duration": 3,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "posterTime": 1.3
+    },
+    {
+      "id": "stutter",
+      "name": "Interval repeat",
+      "setting": "Every 6 motion frames, 2 extra copies",
+      "options": {
+        "effect": "stutter",
+        "intensity": 0.625,
+        "compression": 6,
+        "maxDimension": 640,
+        "keepAudio": false,
+        "seed": 1836020584,
+        "range": {
+          "start": 0,
+          "end": 1
+        },
+        "dropI": true,
+        "dropP": false,
+        "repeat": 2
+      },
+      "renderMs": 5083,
+      "phases": [
+        "Using prepared section",
+        "Transcoding",
+        "Moshing",
+        "Encoding",
+        "Done"
+      ],
+      "inputFrames": 250,
+      "outputFrames": 334,
+      "outputDuration": 13.916666666666666,
+      "beforePlayback": "Original source plays chronologically at normal24fps; its final frame holds for longer results. It is never slowed to match an effect.",
+      "heldSourceFrames": 84,
+      "previewStart": 3.5,
+      "previewDuration": 3,
+      "comparison": {
+        "file": "/examples/effects/stutter-comparison.mp4",
+        "bytes": 3306787,
+        "sha256": "560cad7ad8bc1bfcd4c1c40d827b245218906a6fa84ff8218d057bb2c287c8a6",
+        "width": 1280,
+        "height": 360,
+        "frameRate": "24/1",
+        "frames": 334,
+        "duration": 13.916667,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "preview": {
+        "file": "/examples/effects/stutter-preview.mp4",
+        "bytes": 171721,
+        "sha256": "84153aa208eda00301fd6625fb584d87fd900baba7eb51a784e2cdaf5b26066d",
+        "width": 320,
+        "height": 180,
+        "frameRate": "24/1",
+        "frames": 72,
+        "duration": 3,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "posterTime": 5
+    },
+    {
+      "id": "sort",
+      "name": "Residual sort",
+      "setting": "Descending residual size",
+      "options": {
+        "effect": "sort",
+        "compression": 6,
+        "maxDimension": 640,
+        "keepAudio": false,
+        "seed": 1836020584,
+        "range": {
+          "start": 0,
+          "end": 1
+        },
+        "dropI": true,
+        "dropP": false
+      },
+      "renderMs": 3977.2999999970198,
+      "phases": [
+        "Using prepared section",
+        "Transcoding",
+        "Moshing",
+        "Encoding",
+        "Done"
+      ],
+      "inputFrames": 250,
+      "outputFrames": 250,
+      "outputDuration": 10.416666666666666,
+      "beforePlayback": "Original source plays chronologically at normal24fps; its final frame holds for longer results. It is never slowed to match an effect.",
+      "heldSourceFrames": 0,
+      "previewStart": 2,
+      "previewDuration": 3,
+      "comparison": {
+        "file": "/examples/effects/sort-comparison.mp4",
+        "bytes": 2824431,
+        "sha256": "818852cd3c87689449c30053a8a5116637a9e6a980c0b1328940be028958de19",
+        "width": 1280,
+        "height": 360,
+        "frameRate": "24/1",
+        "frames": 250,
+        "duration": 10.416667,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "preview": {
+        "file": "/examples/effects/sort-preview.mp4",
+        "bytes": 181160,
+        "sha256": "a122f88144377801118144be7016c8691fefa65e66268f03104076e7b2a9056f",
+        "width": 320,
+        "height": 180,
+        "frameRate": "24/1",
+        "frames": 72,
+        "duration": 3,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "posterTime": 3.5
+    },
+    {
+      "id": "reverse",
+      "name": "P-frame reversal",
+      "setting": "Reverse predicted-frame order",
+      "options": {
+        "effect": "reverse",
+        "compression": 6,
+        "maxDimension": 640,
+        "keepAudio": false,
+        "seed": 1836020584,
+        "range": {
+          "start": 0,
+          "end": 1
+        },
+        "dropI": true,
+        "dropP": false
+      },
+      "renderMs": 3959.2999999970198,
+      "phases": [
+        "Using prepared section",
+        "Transcoding",
+        "Moshing",
+        "Encoding",
+        "Done"
+      ],
+      "inputFrames": 250,
+      "outputFrames": 250,
+      "outputDuration": 10.416666666666666,
+      "beforePlayback": "Original source plays chronologically at normal24fps; its final frame holds for longer results. It is never slowed to match an effect.",
+      "heldSourceFrames": 0,
+      "previewStart": 3,
+      "previewDuration": 3,
+      "comparison": {
+        "file": "/examples/effects/reverse-comparison.mp4",
+        "bytes": 2797020,
+        "sha256": "9b56895bacf0a11026d7db7f4814db25f4e2c820c29570b4fef18794099b98a3",
+        "width": 1280,
+        "height": 360,
+        "frameRate": "24/1",
+        "frames": 250,
+        "duration": 10.416667,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "preview": {
+        "file": "/examples/effects/reverse-preview.mp4",
+        "bytes": 165849,
+        "sha256": "9ef5b4e16c9afd5598f76ef02a2de9af112c6be5cce54e9945cab7ecf088c136",
+        "width": 320,
+        "height": 180,
+        "frameRate": "24/1",
+        "frames": 72,
+        "duration": 3,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "posterTime": 4.5
+    },
+    {
+      "id": "transition",
+      "name": "I-frame removal",
+      "setting": "70% removal window in clip B, I-frames only",
+      "options": {
+        "effect": "transition",
+        "intensity": 0.7,
+        "compression": 6,
+        "maxDimension": 640,
+        "keepAudio": false,
+        "seed": 1836020584,
+        "range": {
+          "start": 0,
+          "end": 1
+        },
+        "dropI": true,
+        "dropP": false,
+        "comparison": true
+      },
+      "renderMs": 11525.70000000298,
+      "phases": [
+        "Preparing section",
+        "Transcoding clip A",
+        "Transcoding clip B",
+        "Moshing",
+        "Encoding",
+        "Done"
+      ],
+      "inputFrames": 250,
+      "outputFrames": 247,
+      "outputDuration": 10.291666666666666,
+      "beforePlayback": "A=originalframes125–249; B=0–124. Before is the engine-generated clean reference following the exact retained transition frames on the output clock.",
+      "heldSourceFrames": 0,
+      "previewStart": 4.5,
+      "previewDuration": 3.5,
+      "comparison": {
+        "file": "/examples/effects/transition-comparison.mp4",
+        "bytes": 2299545,
+        "sha256": "4e3c40667e56674d6889f2fdb2e5ea21cb7bba52a9a09b8970ac304e811953fb",
+        "width": 1280,
+        "height": 360,
+        "frameRate": "24/1",
+        "frames": 247,
+        "duration": 10.291667,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "preview": {
+        "file": "/examples/effects/transition-preview.mp4",
+        "bytes": 186743,
+        "sha256": "10105d434aa6cd1634a3054c0f338cbda84f8c27ae6e97b05e1074f2bf1141d5",
+        "width": 320,
+        "height": 180,
+        "frameRate": "24/1",
+        "frames": 84,
+        "duration": 3.5,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "posterTime": 6
+    },
+    {
+      "id": "flow",
+      "name": "Optical-flow warp",
+      "setting": "1.3% warp limit, selected source frames [96,124)",
+      "options": {
+        "effect": "flow",
+        "intensity": 0.1,
+        "compression": 6,
+        "maxDimension": 640,
+        "keepAudio": false,
+        "seed": 1836020584,
+        "range": {
+          "start": 0,
+          "end": 1
+        },
+        "dropI": true,
+        "dropP": false,
+        "frameRange": {
+          "in": 96,
+          "out": 124
+        }
+      },
+      "renderMs": 2906.5,
+      "phases": [
+        "Preparing section",
+        "Decoding",
+        "Smearing",
+        "Encoding",
+        "Done"
+      ],
+      "inputFrames": 250,
+      "outputFrames": 250,
+      "outputDuration": 10.416666666666666,
+      "beforePlayback": "Original source plays chronologically at normal24fps; its final frame holds for longer results. It is never slowed to match an effect.",
+      "heldSourceFrames": 0,
+      "previewStart": 3.75,
+      "previewDuration": 3,
+      "comparison": {
+        "file": "/examples/effects/flow-comparison.mp4",
+        "bytes": 2103404,
+        "sha256": "f1694b17ec5f944b523f15451c74827eb2b0224fc6a036bf68763b431fe0ebde",
+        "width": 1280,
+        "height": 360,
+        "frameRate": "24/1",
+        "frames": 250,
+        "duration": 10.416667,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "preview": {
+        "file": "/examples/effects/flow-preview.mp4",
+        "bytes": 134924,
+        "sha256": "9090c825ed95dcea70ba310a1b5043eda44a3ae0f18d8c9ecd4d46a3bffb6a01",
+        "width": 320,
+        "height": 180,
+        "frameRate": "24/1",
+        "frames": 72,
+        "duration": 3,
+        "color": {
+          "color_primaries": "bt709",
+          "color_transfer": "bt709",
+          "color_space": "bt709",
+          "color_range": "tv"
+        },
+        "fullDecode": true
+      },
+      "posterTime": 4.8
+    }
+  ],
+  "network": {
+    "localOnly": true,
+    "requestCount": 38,
+    "methods": [
+      "GET"
+    ]
+  },
+  "totalAssetBytes": 24914765
+}

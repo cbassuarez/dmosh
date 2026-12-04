@@ -11,6 +11,7 @@ vi.mock('@tauri-apps/plugin-updater', () => ({ check: mocks.check }))
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: vi.fn(async () => {}) }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: mocks.save }))
 vi.mock('../mosh/processQueue', () => ({ processMoshQueued: mocks.process }))
+vi.mock('../mosh/sourceFrames', () => ({ inspectSourceTimeline: async () => ({ timestamps: [0], endTime: 0.04, width: 16, height: 16 }) }))
 vi.mock('./EffectPreview', () => ({ default: () => <div>Preview</div> }))
 
 beforeEach(() => {
@@ -34,6 +35,7 @@ async function renderResult() {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Install and restart' })).toBeTruthy())
   const input = document.querySelector('input[type=file]')!
   fireEvent.change(input, { target: { files: [new File(['clip'], 'clip.mp4', { type: 'video/mp4' })] } })
+  await screen.findByRole('spinbutton', { name: 'Section in' })
   fireEvent.click(screen.getByRole('button', { name: 'Mosh' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'save…' })).toBeTruthy())
 }

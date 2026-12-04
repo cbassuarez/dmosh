@@ -1,0 +1,14 @@
+.effect-demo {
+  position: fixed;
+  z-index: 45;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: 0;
+}
+.effect-demo-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 0;
+}

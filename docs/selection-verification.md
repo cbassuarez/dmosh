@@ -1,5 +1,13 @@
 # Comparison viewer and effect selections
 
+## Single-clip Section contract
+
+Section selects a half-open frame interval on the full source timeline. The default export retains the whole clip and applies the effect only inside that interval. **Trim export to selection** retains only the selected source span. **Invert section** affects the complement, so trimming an inverted selection exports clean footage. Preview and export use the same interval and output clock.
+
+Repeats carry the original frame's duration, reordering carries each frame's duration with it, and removed frames omit their duration. Audio keeps source order within each run. A run can cut its audio or pad it with silence to fit, then the next clean run resumes at its matching source timestamp. A mask is anchored to full-source frame indices. Bypassing it keeps its shape or tracked frames and its inversion.
+
+## v0.3.0 verification record
+
 Implemented and checked locally on 2026-12-03. The implementation checks below preceded deployment. Version 0.3.0 was subsequently published through the verified release workflow; see [desktop release verification](desktop-releases.md#published-030-2026-12-03). No customer contact or license-state changes were made.
 
 ## Behavior

@@ -42,6 +42,21 @@ async function waitForCommand(workerIndex = 0) {
 }
 
 describe('FFmpeg job ownership', () => {
+  it('retries a WASM memory trap with a fresh worker before returning the render', async () => {
+    const { getFFmpeg, withFfmpegJob } = await import('./ffmpeg')
+    let first = true
+    const result = await withFfmpegJob({}, async () => {
+      await getFFmpeg()
+      if (!first) return 'rendered'
+      first = false
+      throw new Error('RuntimeError: memory access out of bounds')
+    })
+    expect(result).toBe('rendered')
+    expect(mocks.workers).toHaveLength(2)
+    expect(mocks.workers[0].terminate).toHaveBeenCalledOnce()
+    expect(mocks.workers[1].terminate).not.toHaveBeenCalled()
+  })
+
   it('terminates an active preview, settles terminated file cleanup and loads a fresh worker for export', async () => {
     const { getFFmpeg, withFfmpegJob } = await import('./ffmpeg')
     const controller = new AbortController()

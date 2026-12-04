@@ -3,8 +3,10 @@ import { getFFmpeg } from './ffmpeg'
 import { resolveCodecCompression } from './codecCompression'
 import { BT709_ARGS, execChecked, fitVideoFilter, prepareMoshSource, restoreSourceAudio, validateTrim, type ClipTrim } from './mediaPreparation'
 import { parseAvi, writeAvi, type AviChunk } from './avi'
-import { transformFrameRuns, validateMask, type EffectMask, type FrameInterval } from './selection'
+import { frameRuns, validateMask, type EffectMask, type FrameInterval } from './selection'
 import { aviVideoLayout, COMPOSITE_FILES, prepareSelectionComposite, prepareTransitionReference, type CompositeInputs } from './selectionComposite'
+import { inspectFrameTimeline } from './frameTimeline'
+import { FRAME_ORDINAL_ARGS, FRAME_ORDINAL_FILTER, sectionTiming, sectionVideoArgs } from './sectionTiming'
 import { attachComparisonNote, attachRenderReference } from './renderArtifacts'
 import {
   bloom,
@@ -48,6 +50,8 @@ export interface MoshOptions {
   range?: Range
   /** Optional exact [In, Out) interval of selected input frames. */
   frameRange?: FrameInterval
+  /** Export only [In, Out), independently of which frames receive the effect. */
+  trimToFrameRange?: boolean
   /** One source-coordinate spatial mask; composited into actual output pixels. */
   mask?: EffectMask
   /** Strip I-frames (bloom/transition). Defaults true. */
@@ -123,6 +127,7 @@ async function transcodeToChunks(
   gop: number,
   qscale: number,
   onProgress?: (ratio: number) => void,
+  ordinalClock = false,
 ): Promise<{ head: Uint8Array; chunks: AviChunk[] }> {
   await ff.writeFile(inName, await fileBytes(file))
   // Lower quality (higher qscale) is what makes the mosh read: coarse residuals
@@ -134,7 +139,8 @@ async function transcodeToChunks(
     [
       '-i', inName,
       '-an',
-      '-vf', vfilter,
+      '-vf', ordinalClock ? `${vfilter},${FRAME_ORDINAL_FILTER}` : vfilter,
+      ...(ordinalClock ? FRAME_ORDINAL_ARGS : []),
       '-c:v', 'mpeg4',
       '-vtag', 'xvid', // broad decoder compatibility for the moshed AVI
       '-qscale:v', String(qscale),
@@ -145,7 +151,9 @@ async function transcodeToChunks(
     onProgress,
   )
   const avi = (await ff.readFile(outName)) as Uint8Array
-  return parseAvi(avi)
+  const parsed = parseAvi(avi)
+  if (ordinalClock) parsed.chunks = parsed.chunks.filter(frame => frame.data.length > 0)
+  return parsed
 }
 
 /**
@@ -175,6 +183,7 @@ async function encodeToMp4(
       '-preset', 'veryfast', // fast bake — preset doesn't affect the mosh look
       '-crf', '20',
       '-pix_fmt', 'yuv420p',
+      ...sectionVideoArgs(composite?.timing),
       '-movflags', '+faststart',
       '-an',
       ...(composite?.filter ? ['-shortest'] : []),
@@ -244,7 +253,7 @@ export async function datamosh(
   const qscale = qscaleFor(intensity, options.compression)
   if (!inputs[0]) throw new Error('Load a video before rendering.')
   const trim = options.effect === 'transition' ? undefined : validateTrim(options.trim)
-  if (options.effect === 'transition' && (options.mask || options.frameRange)) throw new Error('Mask and effect frames apply to one clip. Choose a single-clip effect.')
+  if (options.effect === 'transition' && (options.mask || options.frameRange || options.trimToFrameRange)) throw new Error('Mask and effect frames apply to one clip. Choose a single-clip effect.')
   validateMask(options.mask)
   const ff = await getFFmpeg()
 
@@ -255,8 +264,9 @@ export async function datamosh(
     const h = Math.round((maxDim * 9) / 16 / 2) * 2
     const nf = normalizeFilter(w, h)
 
-    const preparedA = await prepareMoshSource(ff, inputs[0], maxDim, undefined, (r, p) => onProgress?.(r * 0.2, p))
-    const preparedB = await prepareMoshSource(ff, inputs[1], maxDim, undefined, (r, p) => onProgress?.(0.2 + r * 0.2, p))
+    // Transition preserves its legacy constant-rate A/B preparation.
+    const preparedA = await prepareMoshSource(ff, inputs[0], maxDim, undefined, (r, p) => onProgress?.(r * 0.2, p), false)
+    const preparedB = await prepareMoshSource(ff, inputs[1], maxDim, undefined, (r, p) => onProgress?.(0.2 + r * 0.2, p), false)
     onProgress?.(0.4, 'Transcoding clip A')
     const a = await transcodeToChunks(ff, preparedA.file, 'a.in', 'a.avi', nf, gop, qscale, (r) =>
       onProgress?.(0.4 + r * 0.2, 'Transcoding clip A'),
@@ -293,6 +303,7 @@ export async function datamosh(
   }
 
   const prepared = await prepareMoshSource(ff, inputs[0], maxDim, trim, (r, p) => onProgress?.(r * 0.35, p))
+  const timeline = options.frameRange ? await inspectFrameTimeline(prepared.file) : undefined
   onProgress?.(0.35, 'Transcoding')
   const { head, chunks } = await transcodeToChunks(
     ff,
@@ -303,16 +314,27 @@ export async function datamosh(
     gop,
     qscale,
     (r) => onProgress?.(0.35 + r * 0.2, 'Transcoding'),
+    Boolean(timeline),
   )
 
   onProgress?.(0.55, 'Moshing')
+  if (timeline && timeline.timestamps.length !== chunks.length) throw new Error('Effect frames do not match the decoded source timestamps.')
   const transform = (cs: AviChunk[]) => applySingle(options.effect, cs, { intensity, seed, repeat: options.repeat })
-  const output = options.frameRange
-    ? transformFrameRuns(chunks, options.frameRange, transform)
-    : applyWindowed(transform, chunks, options.range)
-  const moshed = writeAvi(head, output)
+  const runs = options.frameRange ? frameRuns(chunks.length, options.frameRange, options.trimToFrameRange).map(run => {
+    const source = chunks.slice(run.start, run.end)
+    const frames = run.affected ? transform(source) : source
+    return { ...run, frames, count: frames.length }
+  }) : undefined
+  const output = runs ? runs.flatMap(run => run.frames) : applyWindowed(transform, chunks, options.range)
+  // Keep the original prediction chain before In. Discard the decoded
+  // prefix before compositing or writing the final file.
+  const decodePrefix = runs?.[0].start ?? 0
+  const moshed = writeAvi(head, [...chunks.slice(0, decodePrefix), ...output])
   const composite = options.mask || options.frameRange || options.preview || options.comparison
-    ? await prepareSelectionComposite(ff, prepared.file, chunks, output, head, maxDim, prepared.color, options.mask, options.frameRange)
+    ? await prepareSelectionComposite(ff, prepared.file, chunks, output, head, maxDim, prepared.color, {
+      mask: options.mask, interval: options.frameRange, decodePrefix,
+      timing: timeline && runs ? origins => sectionTiming(timeline, origins, runs) : undefined,
+    })
     : undefined
 
   onProgress?.(0.6, 'Encoding')
@@ -325,7 +347,11 @@ export async function datamosh(
   )
   if (keepAudio) {
     onProgress?.(0.98, 'Keeping audio')
-    blob = await restoreSourceAudio(ff, blob, inputs[0], prepared.hasAudio, trim)
+    const timing = composite?.timing
+    // Legacy callers can combine a seconds trim with a section-local interval.
+    const offset = (trim?.start ?? 0) + (timeline?.startTime ?? 0)
+    const spans = timing?.audioSpans.map(span => ({ ...span, start: span.start + offset, end: span.end + offset }))
+    blob = await restoreSourceAudio(ff, blob, inputs[0], prepared.hasAudio, trim, timing?.duration, spans)
   }
   onProgress?.(1, 'Done')
   return composite ? attachRenderReference(blob, composite.reference) : blob

@@ -315,8 +315,8 @@ class Mp4Encoder {
     this.keyEvery = Math.max(1, fps * 2)
   }
 
-  encode(frame: VideoFrame): void {
-    this.encoder.encode(frame, { keyFrame: this.i % this.keyEvery === 0 })
+  encode(frame: VideoFrame, startsCleanRun = false): void {
+    this.encoder.encode(frame, { keyFrame: startsCleanRun || this.i % this.keyEvery === 0 })
     this.i += 1
   }
 
@@ -343,11 +343,33 @@ export async function gpuDatamosh(
   // reused by subsequent effect adjustments.
   const ff = await getFFmpeg()
   const prepared = await prepareMoshSource(ff, file, options.maxDimension ?? 960, options.trim, (r, p) => onProgress?.(r * 0.3, p))
+  const timeline = options.mask || options.frameRange ? await inspectFrameTimeline(prepared.file) : null
   onProgress?.(0.3, 'Decoding')
   const clip = await decodeClip(prepared.file)
-  if (clip.frames.length < 2) {
+  const total = clip.frames.length
+  if (total < 2) {
     clip.frames.forEach((f) => f.close())
     throw new GpuUnsupportedError('clip too short')
+  }
+
+  const interval = options.frameRange
+  const retained = options.trimToFrameRange ? interval : undefined
+  const first = retained?.in ?? 0
+  const end = retained?.out ?? total
+  const ticks = timeline ? [...timeline.timestamps, timeline.endTime].map(time => Math.round(time * 1e6)) : undefined
+  // Keep the source indices for masks and flow state. Only the emitted
+  // frames and the muxer's clock change when export is trimmed.
+  const origin = ticks?.[first] ?? 0
+  const durationSeconds = ticks ? (ticks[end] - origin) / 1e6 : total / clip.fps
+  try {
+    validateFrameInterval(interval, total)
+    validateMask(options.mask, total)
+    if (ticks && (ticks.length !== total + 1 || ticks.some((tick, i) => i > 0 && tick <= ticks[i - 1]))) {
+      throw new Error('Decoded flow frames do not match their source timestamps.')
+    }
+  } catch (error) {
+    clip.frames.forEach((f) => f.close())
+    throw error
   }
 
   const maxDim = options.maxDimension ?? 960
@@ -357,41 +379,45 @@ export async function gpuDatamosh(
 
   const canvas = new OffscreenCanvas(W, H)
   const gl = canvas.getContext('webgl2')
-  if (!gl) throw new GpuUnsupportedError('no webgl2')
+  if (!gl) {
+    clip.frames.forEach((f) => f.close())
+    throw new GpuUnsupportedError('no webgl2')
+  }
 
   const enc = new Mp4Encoder(W, H, clip.fps)
-  validateFrameInterval(options.frameRange, clip.frames.length)
-  validateMask(options.mask, clip.frames.length)
-  const makeReference = Boolean(options.preview || options.comparison || options.mask || options.frameRange)
+  const makeReference = Boolean(options.preview || options.comparison || options.mask || interval)
   const referenceEncoder = makeReference ? new Mp4Encoder(W, H, clip.fps) : null
   const referenceCanvas = referenceEncoder ? new OffscreenCanvas(W, H) : null
   const referenceContext = referenceCanvas?.getContext('2d')
-  const selected = Boolean(options.mask || options.frameRange)
-  const timeline = selected ? await inspectFrameTimeline(prepared.file) : null
-  if (timeline && timeline.timestamps.length !== clip.frames.length) throw new Error('Decoded flow frames do not match their source timestamps.')
+  const selected = Boolean(options.mask || (interval && (interval.in !== 0 || interval.out !== total || interval.invert)))
   const compositeCanvas = selected ? new OffscreenCanvas(W, H) : null
   const composite = compositeCanvas?.getContext('2d')
   const effectCanvas = selected ? new OffscreenCanvas(W, H) : null
   const effectContext = effectCanvas?.getContext('2d')
   const alphaCanvas = selected ? new OffscreenCanvas(W, H) : null
   const alphaContext = alphaCanvas?.getContext('2d')
-  const total = clip.frames.length
   let done = 0
 
   try {
-    runSmear(gl, W, H, clip.frames, clip.fps, { range: options.range, frameRange: options.frameRange, intensity: options.intensity ?? 0.8 }, (ts) => {
-      const input = clip.frames[done]
-      // Feature-on timestamps come from decoded input samples, before effects.
-      const timestamp = timeline ? Math.round(timeline.timestamps[done] * 1e6) : ts
-      const duration = timeline ? Math.round((timeline.timestamps[done + 1] ?? timeline.endTime) * 1e6) - timestamp : Math.round(1e6 / clip.fps)
+    runSmear(gl, W, H, clip.frames, clip.fps, { range: options.range, frameRange: interval, intensity: options.intensity ?? 0.8 }, (ts) => {
+      const index = done++
+      onProgress?.(0.35 + (done / total) * 0.55, 'Smearing')
+      if (index < first || index >= end) return
+      const input = clip.frames[index]
+      const timestamp = ticks ? ticks[index] - origin : ts
+      const duration = ticks ? ticks[index + 1] - ticks[index] : Math.round(1e6 / clip.fps)
+      const affected = frameIsAffected(index, interval)
+      // Keep the first clean picture after a warp independent of the
+      // compressed pictures in the effect run.
+      const startsCleanRun = !affected && index > first && frameIsAffected(index - 1, interval)
       referenceContext?.drawImage(input, 0, 0, W, H)
       const clean = referenceCanvas ? new VideoFrame(referenceCanvas, { timestamp, duration }) : null
-      if (clean) { referenceEncoder!.encode(clean); clean.close() }
+      if (clean) { referenceEncoder!.encode(clean, startsCleanRun); clean.close() }
       if (composite && effectContext && alphaContext && effectCanvas && alphaCanvas) {
         composite.clearRect(0, 0, W, H)
         composite.drawImage(input, 0, 0, W, H)
-        if (frameIsAffected(done, options.frameRange)) {
-          const mask = rasterizeMask(options.mask, W, H, done)
+        if (affected) {
+          const mask = rasterizeMask(options.mask, W, H, index)
           const rgba = new Uint8ClampedArray(W * H * 4)
           for (let i = 0; i < mask.length; i++) { rgba[i * 4] = 255; rgba[i * 4 + 1] = 255; rgba[i * 4 + 2] = 255; rgba[i * 4 + 3] = mask[i] }
           alphaContext.putImageData(new ImageData(rgba, W, H), 0, 0)
@@ -404,10 +430,8 @@ export async function gpuDatamosh(
         }
       }
       const vf = new VideoFrame(compositeCanvas ?? canvas, { timestamp, duration })
-      enc.encode(vf)
+      enc.encode(vf, startsCleanRun)
       vf.close()
-      done += 1
-      onProgress?.(0.35 + (done / total) * 0.55, 'Smearing')
     })
   } finally {
     clip.frames.forEach((f) => f.close())
@@ -418,7 +442,11 @@ export async function gpuDatamosh(
   const reference = referenceEncoder ? await referenceEncoder.finish() : null
   if (options.keepAudio) {
     onProgress?.(0.96, 'Keeping audio')
-    blob = await restoreSourceAudio(ff, blob, file, prepared.hasAudio, options.trim, timeline?.endTime ?? clip.frames.length / clip.fps)
+    // Flow never adds, removes, or reorders frames. Play the retained audio
+    // span continuously on its original clock.
+    const offset = (options.trim?.start ?? 0) + (timeline?.startTime ?? 0)
+    const spans = ticks && interval ? [{ start: offset + origin / 1e6, end: offset + ticks[end] / 1e6, duration: durationSeconds }] : undefined
+    blob = await restoreSourceAudio(ff, blob, file, prepared.hasAudio, options.trim, durationSeconds, spans)
   }
   onProgress?.(1, 'Done')
   return reference ? attachRenderReference(blob, reference) : blob

@@ -5,12 +5,12 @@ import { inspectFrameTimeline, type FrameTimeline } from './frameTimeline'
 
 export interface SourceFrames extends FrameTimeline { frames: Uint8Array[] }
 
-export async function inspectSourceTimeline(file: File, trim?: ClipTrim): Promise<FrameTimeline> {
-  return queueMediaTask(() => withFfmpegJob({}, async () => {
+export async function inspectSourceTimeline(file: File, signal?: AbortSignal): Promise<FrameTimeline> {
+  return queueMediaTask(() => withFfmpegJob({ preview: true, signal }, async () => {
     const ff = await getFFmpeg()
-    const prepared = await prepareMoshSource(ff, file, 960, trim)
+    const prepared = await prepareMoshSource(ff, file, 960)
     return inspectFrameTimeline(prepared.file)
-  }))
+  }), signal)
 }
 
 /** Small SDR RGB images, one per actual prepared input sample, before effects. */

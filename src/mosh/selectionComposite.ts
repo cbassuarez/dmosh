@@ -2,6 +2,7 @@ import type { FFmpeg } from '@ffmpeg/ffmpeg'
 import { parseAvi, writeAvi, type AviChunk } from './avi'
 import { BT709_ARGS, execChecked, fitVideoFilter } from './mediaPreparation'
 import { frameIsAffected, rasterizeMask, validateMask, type EffectMask, type FrameInterval } from './selection'
+import { FRAME_ORDINAL_ARGS, FRAME_ORDINAL_FILTER, sectionVideoArgs, type sectionTiming } from './sectionTiming'
 
 /** Read the actual stream clock, rather than assuming 24/30fps. */
 export function aviVideoLayout(head: Uint8Array): { width: number; height: number; rate: string } {
@@ -39,6 +40,14 @@ export interface CompositeInputs {
   frameCount: number
   inputArgs: string[]
   filter: string | undefined
+  timing?: ReturnType<typeof sectionTiming>
+}
+
+interface SelectionCompositeOptions {
+  mask?: EffectMask
+  interval?: FrameInterval
+  decodePrefix: number
+  timing?: (origins: number[]) => ReturnType<typeof sectionTiming>
 }
 
 /**
@@ -48,8 +57,9 @@ export interface CompositeInputs {
  */
 export async function prepareSelectionComposite(
   ff: FFmpeg, prepared: File, input: AviChunk[], output: AviChunk[], head: Uint8Array,
-  maxDimension: number, color: 'bt709' | null, mask?: EffectMask, interval?: FrameInterval,
+  maxDimension: number, color: 'bt709' | null, options: SelectionCompositeOptions,
 ): Promise<CompositeInputs> {
+  const { mask, interval, decodePrefix } = options
   const layout = aviVideoLayout(head)
   const byIdentity = new Map(input.map((frame, index) => [frame, index]))
   const origins = output.map(frame => {
@@ -57,16 +67,19 @@ export async function prepareSelectionComposite(
     if (origin === undefined) throw new Error('An effect produced a frame without a source timestamp.')
     return origin
   })
+  const timing = options.timing?.(origins)
   validateMask(mask, input.length)
   await ff.writeFile('clean-source.mp4', new Uint8Array(await prepared.arrayBuffer()))
-  await execChecked(ff, ['-i', 'clean-source.mp4', '-an', '-vf', fitVideoFilter(maxDimension), '-c:v', 'ffv1', '-level', '1', '-g', '1', 'clean-input.avi'])
+  const cleanFilter = [fitVideoFilter(maxDimension), ...(timing ? [FRAME_ORDINAL_FILTER] : [])].join(',')
+  await execChecked(ff, ['-i', 'clean-source.mp4', '-an', '-vf', cleanFilter, ...(timing ? FRAME_ORDINAL_ARGS : []), '-c:v', 'ffv1', '-level', '1', '-g', '1', 'clean-input.avi'])
   const clean = parseAvi(await ff.readFile('clean-input.avi') as Uint8Array)
+  if (timing) clean.chunks = clean.chunks.filter(frame => frame.data.length > 0)
   const cleanLayout = aviVideoLayout(clean.head)
   const [rate, scale] = layout.rate.split('/').map(Number)
   const [cleanRate, cleanScale] = cleanLayout.rate.split('/').map(Number)
   if (clean.chunks.length !== input.length || cleanLayout.width !== layout.width || cleanLayout.height !== layout.height || rate * cleanScale !== cleanRate * scale) throw new Error('Clean and effect frames do not share the same input timeline.')
   await ff.writeFile('clean-mapped.avi', writeAvi(clean.head, origins.map(index => clean.chunks[index])))
-  await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
+  await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', ...sectionVideoArgs(timing), '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
   const reference = new Blob([(await ff.readFile('clean-reference.mp4') as Uint8Array).slice()], { type: 'video/mp4' })
   if (!mask && !interval) return { reference, frameCount: output.length, inputArgs: [], filter: undefined }
 
@@ -94,11 +107,12 @@ export async function prepareSelectionComposite(
   }
   return {
     reference,
+    timing,
     frameCount: output.length,
     inputArgs: [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', ...maskArgs],
     // Duplicate grayscale into all YUV planes: gray→YUV conversion would put
     // 128 into chroma mask planes and leak half the effect outside the mask.
-    filter: `[1:v]format=yuv420p[clean];[0:v]format=yuv420p[effect];[2:v]scale=${layout.width}:${layout.height}:flags=neighbor,format=gray,split=3[my][mu][mv];[mu]scale=${layout.width / 2}:${layout.height / 2}:flags=neighbor[muc];[mv]scale=${layout.width / 2}:${layout.height / 2}:flags=neighbor[mvc];[my][muc][mvc]mergeplanes=0x001020:yuv420p[alpha];[clean][effect][alpha]maskedmerge=enable='${outputGate(origins, interval)}'[v]`,
+    filter: `[1:v]format=yuv420p[clean];[0:v]${decodePrefix ? `trim=start_frame=${decodePrefix},setpts=PTS-STARTPTS,` : ''}format=yuv420p[effect];[2:v]scale=${layout.width}:${layout.height}:flags=neighbor,format=gray,split=3[my][mu][mv];[mu]scale=${layout.width / 2}:${layout.height / 2}:flags=neighbor[muc];[mv]scale=${layout.width / 2}:${layout.height / 2}:flags=neighbor[mvc];[my][muc][mvc]mergeplanes=0x001020:yuv420p[alpha];[clean][effect][alpha]maskedmerge=enable='${outputGate(origins, interval)}'[v]`,
   }
 }
 

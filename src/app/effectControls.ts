@@ -41,6 +41,23 @@ export function getEffectControl(effect: MoshEffect): EffectControlDefinition | 
   return definitions[effect] ?? null
 }
 
+/** Hover films are rendered at the slider's labeled ticks. Ties favor the lower value. */
+export function effectDemoDetent(effect: MoshEffect, value: number): number | undefined {
+  const control = getEffectControl(effect)
+  if (!control) return undefined
+  const amount = Number.isFinite(value) ? value : DEFAULT_EFFECT_VALUES[effect]
+  let nearest: number | undefined
+  let distance = Infinity
+  for (const tick of control.ticks) {
+    if (!tick.label) continue
+    const delta = Math.abs(amount - tick.value)
+    if (delta + 1e-9 >= distance) continue
+    nearest = tick.value
+    distance = delta
+  }
+  return nearest
+}
+
 /** Align values with real slider detents without floating-point display noise. */
 export function normalizeDetent(value: number, min: number, max: number, step: number): number {
   const finite = Number.isFinite(value) ? value : min

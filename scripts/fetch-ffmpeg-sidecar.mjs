@@ -7,7 +7,7 @@
 // macOS we fall back to copying the system ffmpeg for LOCAL dev — that binary is
 // NOT portable; CI/release on macOS must drop in a real static build.
 import { execFileSync, execSync } from 'node:child_process'
-import { existsSync, mkdirSync, copyFileSync, chmodSync, rmSync, readdirSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, copyFileSync, chmodSync, rmSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir, platform, arch } from 'node:os'
@@ -27,6 +27,9 @@ function verifyPortableBinary(path) {
     const libraries = execFileSync('otool', ['-L', path], { encoding: 'utf8' }).split('\n').slice(1).map((line) => line.trim().split(' ')[0]).filter(Boolean)
     if (libraries.some((library) => !library.startsWith('/usr/lib/') && !library.startsWith('/System/Library/'))) throw new Error('Release ffmpeg links to non-system macOS libraries')
   }
+  // The release matrix exercises the binary it will ship, regardless of the
+  // version available on the runner's PATH.
+  if (process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, `DMOSH_FFMPEG=${path}\n`)
 }
 
 function installed(source) {

@@ -80,18 +80,33 @@
 
       <figure id="example" class="video-comparison" data-video-comparison>
         <div class="comparison-stage">
-          <video data-comparison-video muted loop playsinline preload="metadata" width="1920" height="540" aria-hidden="true" tabindex="-1">
-            <source src="/examples/flower-comparison.mp4?v=shuffle35" type="video/mp4" />
+          <video data-comparison-video muted loop playsinline preload="none" width="1280" height="360" aria-hidden="true" tabindex="-1">
+            <source src="/examples/effects/shuffle-comparison.mp4" type="video/mp4" />
           </video>
-          <img src="/examples/flower-comparison.jpg?v=shuffle35" width="960" height="540" alt="Flower footage before processing on the left and after datamoshing on the right." />
-          <canvas data-comparison-canvas width="960" height="540" role="img" aria-label="Flower footage before and after datamoshing" hidden></canvas>
+          <img src="/examples/effects/poster.jpg" width="640" height="360" alt="Flower footage before processing on the left and after P-frame shuffle on the right." />
+          <canvas data-comparison-canvas width="640" height="360" role="img" aria-label="Flower footage before and after datamoshing" hidden></canvas>
           <div class="comparison-divider" data-comparison-divider aria-hidden="true" hidden>
             <span class="comparison-grip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m8 8-4 4 4 4m8-8 4 4-4 4" /></svg></span>
           </div>
-          <input class="comparison-range" data-comparison-range type="range" min="0" max="100" value="50" aria-label="Original footage revealed" aria-valuetext="50% original, 50% dmosh" hidden />
+          <input class="comparison-range" data-comparison-range type="range" min="0" max="100" value="50" aria-label="Original footage revealed" aria-valuetext="50% before, 50% after" aria-describedby="comparison-keyboard" aria-keyshortcuts="Space" hidden />
         </div>
         <figcaption>
-          <div class="comparison-labels"><span>before</span><button class="comparison-play" data-comparison-play type="button" hidden>Play example</button><span>after</span></div>
+          <div class="comparison-labels">
+            <span>before</span>
+            <label class="comparison-choice"><span>after</span><select class="comparison-effect" data-comparison-effect aria-label="Datamoshing effect" disabled>
+              <option value="flow" data-example-cue="3.75">Optical-flow warp</option>
+              <option value="bloom">P-frame duplication</option>
+              <option value="bloomBurst">Peak-frame repeat</option>
+              <option value="stutter">Interval repeat</option>
+              <option value="shuffle" selected>P-frame shuffle</option>
+              <option value="sort">Residual sort</option>
+              <option value="reverse">P-frame reversal</option>
+              <option value="transition" data-example-cue="4.5">I-frame removal</option>
+            </select></label>
+          </div>
+          <p class="comparison-note">Full flower clip at 24 fps. The before view holds its last frame when an effect runs longer.<span data-comparison-transition-note hidden> I-frame removal cuts from the later half into the earlier half.</span></p>
+          <p class="comparison-status" data-comparison-status role="status" aria-live="polite" aria-atomic="true"></p>
+          <span class="comparison-keyboard" id="comparison-keyboard">Use arrow keys to move the divider. Press Space to play or pause.</span>
         </figcaption>
       </figure>
 
@@ -101,22 +116,22 @@
 
       <h2 id="how-to-datamosh">Try the flower example</h2>
       <ol>
-        <li>Download the <a href="/examples/flower-source.mp4?v=shuffle35" download>source clip</a> and add it in <strong>Source</strong> in the <a href="/">editor</a>. Leave <strong>Section</strong> at <strong>whole clip</strong>.</li>
+        <li>Download the <a href="/examples/flower-source.mp4?v=shuffle35" download>six-second source clip</a> and add it in <strong>Source</strong> in the <a href="/">editor</a>. Leave <strong>Section</strong> at <strong>whole clip</strong>.</li>
         <li>Select <strong>P-frame shuffle</strong> and set <strong>Shuffle group size</strong> to <strong>6 frames</strong>.</li>
-        <li>Open <strong>Codec compression</strong> and set it to <strong>6</strong>. Leave <strong>Keep audio</strong> off, and leave the optional mask and <strong>Limit effect to frames</strong> disabled for this example.</li>
+        <li>Open <strong>Codec compression</strong> and set it to <strong>6</strong>. Turn off <strong>Keep audio</strong> and leave the mask unset.</li>
         <li>Review the preview, press <strong>Mosh</strong>, then play or download the result. Takes stay in this tab; download them to keep them.</li>
       </ol>
       <p><a href="/examples/flower-result.mp4?v=shuffle35" download>Download the rendered example</a>.</p>
-      <p><strong>Section</strong> chooses source footage with <strong>In</strong> and <strong>Out</strong> in seconds. Optional <a href="#mask-and-frames">masks and frame limits</a> apply within that section.</p>
+      <p><strong>Section</strong> uses source frame numbers to set where the effect applies. dmosh exports the whole clip unless you check <strong>Trim export to selection</strong>.</p>
       <p>For a transition, select I-frame removal and load clips A and B. Keep audio includes sound from the source; transitions use audio from clip A.</p>
 
       <h2 id="mask-and-frames">Datamosh part of a video</h2>
       <ol>
-        <li>Load the same <a href="/examples/flower-source.mp4?v=shuffle35" download>flower source clip</a>: six seconds at 24 fps. Select <strong>P-frame duplication</strong>, set <strong>Frame repetition</strong> to <strong>2×</strong> and <strong>Codec compression</strong> to <strong>6</strong>.</li>
-        <li>Open <strong>Mask effect</strong>, choose <strong>Ellipse</strong> and draw around a foreground flower, then <strong>Apply area</strong>. <strong>Invert mask</strong> affects the area outside the ellipse.</li>
-        <li>Optionally enable <strong>Limit effect to frames</strong>. <strong>In 24, Out 48</strong> selects the second input second; <strong>In 24, Out 25</strong> targets one input frame. <strong>Invert frame range</strong> affects frames outside that interval.</li>
+        <li>Load the same <a href="/examples/flower-source.mp4?v=shuffle35" download>six-second flower source clip</a> at 24 fps. Select <strong>P-frame duplication</strong>, set <strong>Frame repetition</strong> to <strong>2×</strong> and <strong>Codec compression</strong> to <strong>6</strong>.</li>
+        <li>Click the <strong>Mask effect</strong> icon, choose <strong>Ellipse</strong> and draw around a foreground flower, then click <strong>Apply area</strong>. <strong>Invert mask</strong> affects the area outside the ellipse. Click the mask icon again to bypass the saved mask.</li>
+        <li>In <strong>Section</strong>, set <strong>In</strong> to <strong>24</strong> and <strong>Out</strong> to <strong>48</strong> to affect the second second. Set Out to <strong>25</strong> to select one frame. <strong>Invert section</strong> applies the effect outside the selection.</li>
       </ol>
-      <p>Masks and frame limits start off; their inversion controls work independently. Frames count from 0 within the chosen Section, before repeats or reordering. In is included; Out is excluded. Repetition extends the output duration. Clean background follows source frames, so repeats freeze it and reordered frames move it; audio keeps source timing.</p>
+      <p>Frames count from 0 on the original clip. In is the first selected frame and Out is the first frame after the selection. Repetition can lengthen the output and add silence. Clean footage resumes with its matching source audio.</p>
       <p>Choose <strong>Track subject</strong> to follow a moving object; an ellipse stays fixed. Tracking needs WebGPU and downloads an 83 MB model for local processing. Click the subject in the first frame, then <strong>Track selected subject</strong>. Review every tracked frame: uncertain or manually cleared frames stay clean, even with inversion.</p>
 
       <h2 id="effects">Effects</h2>

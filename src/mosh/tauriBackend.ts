@@ -24,6 +24,7 @@ function toRustOptions(o: MoshOptions) {
     seed: o.seed ?? 0x6d6f7368,
     range: o.range ? [o.range.start, o.range.end] : null,
     frameRange: o.frameRange ?? null,
+    trimToFrameRange: o.trimToFrameRange ?? false,
     mask: o.mask ?? null,
     trim: o.effect === 'transition' ? null : o.trim ?? null,
     dropI: o.dropI ?? true,

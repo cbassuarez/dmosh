@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Download, RotateCcw, Dices, AlertTriangle, X, Github, Info, Heart } from 'lucide-react'
+import { Download, RotateCcw, Dices, AlertTriangle, X, Github, Info, Heart, Scan } from 'lucide-react'
 import { type MoshEffect } from '../mosh/datamosh'
 import type { EffectMask, FrameInterval } from '../mosh/selection'
+import type { FrameTimeline } from '../mosh/frameTimeline'
 import { inspectSourceTimeline } from '../mosh/sourceFrames'
 import { getRenderReference } from '../mosh/renderArtifacts'
-import FrameRangeControl from './FrameRangeControl'
 import MaskEditor from './MaskEditor'
 import EffectPreview from './EffectPreview'
 import EffectControl from './EffectControl'
+import EffectDemo from './EffectDemo'
 import DetentedSlider from './DetentedSlider'
 import { DEFAULT_EFFECT_VALUES, toIntensity } from './effectControls'
 import ClipSection from './ClipSection'
 import TakeComparison from './TakeComparison'
-import { describeMedia, formatTime, inspectMedia, type MediaInfo } from './mediaInfo'
+import { describeMedia, inspectMedia, type MediaInfo } from './mediaInfo'
 import { describeTakeParameters, snapshotRecipe, takeFilename, type Take } from './takes'
 import StartModal from './StartModal'
 import { processMoshQueued } from '../mosh/processQueue'
@@ -89,11 +90,9 @@ export default function MoshApp() {
   const [effectValues, setEffectValues] = useState(() => ({ ...DEFAULT_EFFECT_VALUES }))
   const intensity = toIntensity(effect, effectValues[effect]) ?? 0.7
   const [compression, setCompression] = useState(8)
-  const [limitFrames, setLimitFrames] = useState(false)
-  const [frameRange, setFrameRange] = useState<FrameInterval>({ in: 0, out: 1 })
-  const [frameCount, setFrameCount] = useState(0)
-  const [frameLoading, setFrameLoading] = useState(false)
-  const [frameError, setFrameError] = useState<string | null>(null)
+  const [frameSelection, setFrameSelection] = useState<FrameInterval>()
+  const [trimSection, setTrimSection] = useState(false)
+  const [sourceFrames, setSourceFrames] = useState<{ file: File; timeline?: FrameTimeline; error?: string }>()
   const [mask, setMask] = useState<EffectMask>()
   const [maskEnabled, setMaskEnabled] = useState(false)
   const [maskOpen, setMaskOpen] = useState(false)
@@ -115,7 +114,6 @@ export default function MoshApp() {
   const [keptTake, setKeptTake] = useState<Take | null>(null)
   const [view, setView] = useState<View>('preview')
   const [sourceInfo, setSourceInfo] = useState<MediaInfo | null>(null)
-  const [trim, setTrim] = useState<{ start: number; end: number } | null>(null)
   const takeNumber = useRef(0)
   const takeUrls = useRef(new Set<string>())
   const mounted = useRef(true)
@@ -146,6 +144,7 @@ export default function MoshApp() {
     }
   })
   const sourcePickerRef = useRef<HTMLInputElement>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
 
   const closeStart = useCallback(() => {
     try { localStorage.setItem(STARTED_KEY, '1') } catch { /* Storage may be disabled. */ }
@@ -162,7 +161,10 @@ export default function MoshApp() {
   const needsFrameTargets = effect === 'transition'
   const needsRepeat = effect === 'stutter'
   const isRandomized = RANDOMIZED.has(effect)
-  const ready = clipA != null && (!needsTwo || clipB != null)
+  const frameTimeline = sourceFrames?.file === clipA ? sourceFrames?.timeline : undefined
+  const frameError = sourceFrames?.file === clipA ? sourceFrames?.error : undefined
+  const readingFrames = !!clipA && !needsTwo && !frameTimeline && !frameError
+  const ready = clipA != null && (needsTwo ? clipB != null : !readingFrames)
   const working = status === 'working'
   const controlsDisabled = working || saving || updates.installing
 
@@ -186,39 +188,42 @@ export default function MoshApp() {
   useEffect(() => {
     let cancelled = false
     setSourceInfo(null)
-    setTrim(null)
     setView('preview')
+    setPreviewSeek(undefined)
+    setSourceFrames(undefined)
+    setFrameSelection(undefined)
+    setTrimSection(false)
+    setMask(undefined)
+    setMaskEnabled(false)
+    setMaskOpen(false)
     if (clipA) void inspectMedia(clipA).then((info) => {
-      if (!cancelled) {
-        setSourceInfo(info)
-        if (info) setTrim({ start: 0, end: info.duration })
-      }
+      if (!cancelled) setSourceInfo(info)
     })
     return () => { cancelled = true }
   }, [clipA])
 
-  const selectedTrim = !needsTwo && trim && sourceInfo && (trim.start > 0.005 || trim.end < sourceInfo.duration - 0.005)
-    ? trim : undefined
   useEffect(() => {
-    setMask(undefined); setMaskEnabled(false); setFrameCount(0); setFrameError(null)
-  }, [clipA, selectedTrim])
-  useEffect(() => {
-    if (!clipA || needsTwo || !limitFrames) return
-    let cancelled = false
-    setFrameLoading(true); setFrameError(null)
-    void inspectSourceTimeline(clipA, selectedTrim).then(timeline => {
-      if (cancelled) return
-      const count = timeline.timestamps.length
-      setFrameCount(count)
-      setFrameRange(previous => ({ in: 0, out: count, invert: previous.invert }))
-    }).catch((e: unknown) => { if (!cancelled) setFrameError(e instanceof Error ? e.message : 'Could not read frame timestamps.') })
-      .finally(() => { if (!cancelled) setFrameLoading(false) })
-    return () => { cancelled = true; setFrameLoading(false) }
-  }, [clipA, selectedTrim, needsTwo, limitFrames])
-  const activeFrameRange = !needsTwo && limitFrames && frameCount > 0 ? frameRange : undefined
+    if (!clipA || needsTwo) return
+    const controller = new AbortController()
+    void inspectSourceTimeline(clipA, controller.signal).then(timeline => {
+      if (!controller.signal.aborted) setSourceFrames({ file: clipA, timeline })
+    }).catch((e: unknown) => {
+      if (!controller.signal.aborted) setSourceFrames({ file: clipA, error: e instanceof Error ? e.message : 'Could not read frame timestamps.' })
+    })
+    return () => controller.abort()
+  }, [clipA, needsTwo])
+  const frameCount = frameTimeline?.timestamps.length ?? 0
+  const frameRange = useMemo(() => frameSelection ?? { in: 0, out: frameCount }, [frameSelection, frameCount])
+  const hasSection = frameRange.in > 0 || frameRange.out < frameCount
+  const activeFrameRange = !needsTwo && frameTimeline ? frameRange : undefined
+  const trimToFrameRange = !!activeFrameRange && hasSection && trimSection
   const activeMask = !needsTwo && maskEnabled ? mask : undefined
-  const seekSource = (seconds: number) => {
-    setPreviewSeek(seconds)
+  const changeSection = (next: FrameInterval) => {
+    if (!frameTimeline) return
+    setFrameSelection(next)
+    if (next.in === 0 && next.out === frameCount) setTrimSection(false)
+    const seekFrame = next.out !== frameRange.out && next.in === frameRange.in ? next.out - 1 : next.in
+    setPreviewSeek((frameTimeline.startTime ?? 0) + frameTimeline.timestamps[seekFrame])
     setView('preview')
   }
 
@@ -230,7 +235,7 @@ export default function MoshApp() {
 
   const run = useCallback(
     async (runSeed: number) => {
-      if (!clipA || (needsTwo && !clipB) || activityRef.current.working || activityRef.current.saving || updateInstallingNow()) return
+      if (!clipA || !ready || activityRef.current.working || activityRef.current.saving || updateInstallingNow()) return
       activityRef.current.working = true
       setStatus('working')
       setError(null)
@@ -238,8 +243,7 @@ export default function MoshApp() {
       setPhase('warming up')
       try {
         const inputs = needsTwo ? [clipA, clipB!] : [clipA]
-        if (limitFrames && !needsTwo && (!frameCount || frameLoading || frameError)) throw new Error('Wait for source frame timestamps before rendering.')
-        const recipe = snapshotRecipe({ effect, intensity, compression, seed: runSeed, keepAudio, frameRange: activeFrameRange, mask: activeMask, comparison: true, trim: selectedTrim, dropI, dropP, repeat })
+        const recipe = snapshotRecipe({ effect, intensity, compression, seed: runSeed, keepAudio, frameRange: activeFrameRange, trimToFrameRange, mask: activeMask, comparison: true, dropI, dropP, repeat })
         const blob = await processMoshQueued(
           inputs,
           recipe,
@@ -272,7 +276,7 @@ export default function MoshApp() {
         activityRef.current.working = false
       }
     },
-    [clipA, clipB, needsTwo, effect, intensity, compression, keepAudio, activeFrameRange, activeMask, limitFrames, frameCount, frameLoading, frameError, selectedTrim, dropI, dropP, repeat, updateInstallingNow],
+    [clipA, clipB, needsTwo, ready, effect, intensity, compression, keepAudio, activeFrameRange, trimToFrameRange, activeMask, dropI, dropP, repeat, updateInstallingNow],
   )
 
   const vary = useCallback(() => {
@@ -484,7 +488,7 @@ export default function MoshApp() {
         ? 'grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)] md:grid-cols-[340px_minmax(0,1fr)]'
         : 'flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[340px_1fr]'}>
         {/* controls */}
-        <aside className={`min-h-0 overflow-y-auto border-neutral-200 bg-white ${isDesktop ? 'border-r' : 'max-h-[40dvh] border-b md:max-h-none md:border-b-0 md:border-r'}`}>
+        <aside ref={sidebarRef} className={`min-h-0 overflow-y-auto border-neutral-200 bg-white ${isDesktop ? 'border-r' : 'max-h-[40dvh] border-b md:max-h-none md:border-b-0 md:border-r'}`}>
           <Section title="Source">
             <div className="space-y-2">
               <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.working && !activityRef.current.saving) setClipA(file) }} onClear={() => setClipA(null)} disabled={controlsDisabled} />
@@ -496,9 +500,11 @@ export default function MoshApp() {
               </p>
             )}
             {sourceInfo && <p className="mt-2 font-mono text-xs leading-relaxed text-neutral-500">{describeMedia(sourceInfo)}</p>}
-            {!needsTwo && trim && sourceInfo && (
-              <ClipSection duration={sourceInfo.duration} start={trim.start} end={trim.end} disabled={controlsDisabled} onChange={setTrim} onSeek={seekSource} />
+            {!needsTwo && frameTimeline && (
+              <ClipSection timeline={frameTimeline} value={frameRange} disabled={controlsDisabled} trim={trimToFrameRange} onChange={changeSection} onTrimChange={checked => { setTrimSection(checked); setView('preview') }} />
             )}
+            {readingFrames && <p role="status" className="mt-2 text-xs text-neutral-500">Reading source frame timestamps…</p>}
+            {!needsTwo && frameError && <p role="status" className="mt-2 text-xs text-neutral-500">Section unavailable. {frameError}</p>}
           </Section>
 
           <Section title="Effect">
@@ -506,6 +512,7 @@ export default function MoshApp() {
               {EFFECTS.map((e, i) => (
                 <button
                   key={e.id}
+                  data-effect-demo={e.id}
                   type="button"
                   disabled={controlsDisabled}
                   onClick={() => { setEffect(e.id); setView('preview') }}
@@ -541,26 +548,32 @@ export default function MoshApp() {
               )}
               {!needsTwo && (
                 <div className="space-y-3">
-                  <button type="button" disabled={!clipA || controlsDisabled} onClick={() => setMaskOpen(true)} className="border border-neutral-300 px-2.5 py-1.5 text-sm text-neutral-700 hover:border-neutral-500 disabled:opacity-40">{mask ? 'Edit mask' : 'Mask effect'}</button>
-                  {mask && <div className="space-y-2">
-                    <CheckBoxRow checked={maskEnabled} disabled={controlsDisabled} onClick={() => setMaskEnabled(v => !v)}>Use mask</CheckBoxRow>
-                    <CheckBoxRow checked={Boolean(mask.invert)} disabled={controlsDisabled || !maskEnabled} onClick={() => setMask(current => current ? { ...current, invert: !current.invert } : current)}>Invert mask</CheckBoxRow>
-                  </div>}
-                  <CheckBoxRow checked={limitFrames} disabled={controlsDisabled} onClick={() => setLimitFrames(v => !v)}>Limit effect to frames</CheckBoxRow>
-                  {limitFrames && <>
-                    {frameLoading ? <p role="status" className="text-xs text-neutral-500">Reading source frame timestamps…</p> : frameError ? <p role="alert" className="text-xs text-red-600">{frameError}</p> : frameCount > 0 ? <>
-                      <FrameRangeControl count={frameCount} value={frameRange} disabled={controlsDisabled} onChange={setFrameRange} />
-                      <CheckBoxRow checked={Boolean(frameRange.invert)} disabled={controlsDisabled} onClick={() => setFrameRange(current => ({ ...current, invert: !current.invert }))}>Invert frame range</CheckBoxRow>
-                    </> : <p className="text-xs text-neutral-500">Load a clip to read its frames.</p>}
-                  </>}
-                  {(activeMask || activeFrameRange) && <p className="text-xs leading-relaxed text-neutral-500">Clean background follows source frames: repeats freeze it and reordered frames move it. Audio keeps source timing.</p>}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" aria-label="Mask effect" aria-pressed={mask ? maskEnabled : undefined} aria-haspopup={mask ? undefined : 'dialog'}
+                      title={mask ? (maskEnabled ? 'Bypass effect mask' : 'Enable effect mask') : 'Set up effect mask'}
+                      disabled={!clipA || readingFrames || controlsDisabled}
+                      onClick={() => {
+                        if (!mask) { setMaskOpen(true); return }
+                        setMaskEnabled(enabled => !enabled)
+                        setView('preview')
+                      }}
+                      className={`relative grid h-9 w-9 place-items-center border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-40 ${maskEnabled ? 'border-neutral-800 bg-neutral-800 text-white' : 'border-neutral-300 text-neutral-700 hover:border-neutral-500'}`}>
+                      <Scan size={16} aria-hidden="true" />
+                      {mask && !maskEnabled && <span aria-hidden="true" className="pointer-events-none absolute h-px w-3 -rotate-45 bg-current" />}
+                    </button>
+                    {mask && <button type="button" disabled={controlsDisabled} onClick={() => setMaskOpen(true)} className="px-1 py-2 text-xs text-neutral-600 underline underline-offset-2 disabled:opacity-40">Edit mask</button>}
+                  </div>
+                  {mask && <CheckBoxRow checked={Boolean(mask.invert)} disabled={controlsDisabled || !maskEnabled} onClick={() => {
+                    setMask(current => current ? { ...current, invert: !current.invert } : current)
+                    setView('preview')
+                  }}>Invert mask</CheckBoxRow>}
                 </div>
               )}
               {effect !== 'flow' && (
                 <details className="border-t border-neutral-200 pt-3">
                   <summary className="cursor-pointer text-sm text-neutral-600">Codec compression <span className="ml-2 font-mono text-neutral-800">{compression}</span></summary>
                   <div className="mt-3">
-                    <DetentedSlider label="Codec compression" value={compression} min={4} max={9} step={1} ticks={COMPRESSION_TICKS} valueText={String(compression)} ariaValueText={`${compression}; 4 keeps more detail, 9 makes coarser blocks`} description="4 keeps more detail; 9 makes coarser blocks. Applies to the whole selected section." disabled={controlsDisabled} onChange={setCompression} />
+                    <DetentedSlider label="Codec compression" value={compression} min={4} max={9} step={1} ticks={COMPRESSION_TICKS} valueText={String(compression)} ariaValueText={`${compression}; 4 keeps more detail, 9 makes coarser blocks`} description="4 keeps more detail; 9 makes coarser blocks. Sets compression before the effect." disabled={controlsDisabled} onChange={setCompression} />
                   </div>
                 </details>
               )}
@@ -576,7 +589,8 @@ export default function MoshApp() {
                 </button>
               )}
             </div>
-            {keepAudio && <p className="mt-2 text-xs leading-relaxed text-neutral-500">Audio follows the source section. Longer effects finish in silence.</p>}
+            <p className="mt-2 font-mono text-[11px] text-neutral-500">MP4 · H.264{keepAudio ? ' · AAC if present' : ''}</p>
+            {keepAudio && hasSection && !needsTwo && <p className="mt-1 text-xs leading-relaxed text-neutral-500">Repeated frames can add silence. Clean footage stays in sync.</p>}
           </Section>
 
           <div className="p-3">
@@ -640,10 +654,11 @@ export default function MoshApp() {
               <EffectPreview key={urlA} clipA={clipA} clipB={clipB} sourceUrl={urlA}
                 effect={effect} intensity={intensity} compression={compression}
                 frameRange={activeFrameRange} mask={activeMask} repeat={repeat}
-                dropI={dropI} dropP={dropP} seed={seed} trim={selectedTrim}
+                dropI={dropI} dropP={dropP} seed={seed} trimToFrameRange={trimToFrameRange}
+                sectionStart={frameTimeline ? (frameTimeline.startTime ?? 0) + (trimToFrameRange ? frameTimeline.timestamps[frameRange.in] : 0) : undefined}
                 aspectRatio={needsTwo ? 16 / 9 : sourceInfo && sourceInfo.height > 0 ? sourceInfo.width / sourceInfo.height : undefined}
                 seekTime={previewSeek} active={view === 'preview'}
-                enabled={!controlsDisabled && !maskOpen && !frameLoading && !(limitFrames && !needsTwo && (!frameCount || frameError))} />
+                enabled={!controlsDisabled && !maskOpen && !readingFrames} />
             </div>}
             {view === 'compare' && currentTake && keptTake && currentTake.id !== keptTake.id ? (
               <TakeComparison key={`${currentTake.id}:${keptTake.id}`} current={currentTake} kept={keptTake} />
@@ -679,7 +694,7 @@ export default function MoshApp() {
                 <span>take {selectedTake.id} · {EFFECTS.find((item) => item.id === selectedTake.recipe.effect)?.name}</span>
                 <span className="ml-4">{selectedTake.info ? describeMedia(selectedTake.info) : 'reading export details…'}</span>
               </summary>
-              <p className="mt-2 break-words">{selectedTake.sourceName} · {selectedTake.recipe.trim ? `${formatTime(selectedTake.recipe.trim.start)}–${formatTime(selectedTake.recipe.trim.end)}` : 'whole source'} · {describeTakeParameters(selectedTake.recipe)} · effect range {Math.round((selectedTake.recipe.range?.start ?? 0) * 100)}–{Math.round((selectedTake.recipe.range?.end ?? 1) * 100)}% · seed {selectedTake.recipe.seed}</p>
+              <p className="mt-2 break-words">{selectedTake.sourceName} · {selectedTake.recipe.trimToFrameRange ? 'trimmed export' : 'whole source'} · {describeTakeParameters(selectedTake.recipe)} · seed {selectedTake.recipe.seed}</p>
               <p className="mt-1">Takes stay in this tab. Download to keep them.</p>
             </details>
           )}
@@ -727,7 +742,8 @@ export default function MoshApp() {
 
       {desktopOpen && <AboutModal version={releaseVersion} onClose={() => setDesktopOpen(false)} />}
       {startOpen && <StartModal onClose={closeStart} />}
-      {maskOpen && clipA && <MaskEditor file={clipA} trim={selectedTrim} value={mask} onChange={value => { setMask(value); setMaskEnabled(Boolean(value)) }} onClose={() => setMaskOpen(false)} />}
+      {maskOpen && clipA && <MaskEditor file={clipA} value={mask} onChange={value => { setMask(value); setMaskEnabled(!!value && (!mask || maskEnabled)) }} onClose={() => setMaskOpen(false)} />}
+      <EffectDemo containerRef={sidebarRef} effectValues={effectValues} disabled={controlsDisabled || startOpen || maskOpen || desktopOpen} />
     </div>
   )
 }

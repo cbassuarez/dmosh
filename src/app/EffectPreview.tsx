@@ -17,6 +17,8 @@ interface Props {
   compression?: number
   range?: Range
   frameRange?: FrameInterval
+  trimToFrameRange?: boolean
+  sectionStart?: number
   mask?: EffectMask
   trim?: { start: number; end: number }
   enabled?: boolean
@@ -33,6 +35,7 @@ interface PreviewJob {
   key: string
   inputs: File[]
   options: MoshOptions
+  sourceStart?: number
 }
 
 interface PreviewState {
@@ -68,6 +71,8 @@ export default function EffectPreview({
   compression,
   range,
   frameRange,
+  trimToFrameRange,
+  sectionStart,
   mask,
   trim,
   enabled = true,
@@ -100,6 +105,7 @@ export default function EffectPreview({
       keepAudio: false, preview: true,
       range: effect === 'transition' || !range ? undefined : { ...range },
       frameRange: effect === 'transition' || !frameRange ? undefined : { ...frameRange },
+      trimToFrameRange: effect === 'transition' ? undefined : trimToFrameRange,
       mask,
       trim: effect === 'transition' || !trim ? undefined : { ...trim },
       dropI, dropP, repeat,
@@ -108,8 +114,9 @@ export default function EffectPreview({
       key: JSON.stringify({ a: fileKey(clipA), b: fileKey(clipB), ...options, mask: maskKey(options.mask) }),
       inputs: effect === 'transition' ? [clipA, clipB!] : [clipA],
       options,
+      sourceStart: sectionStart ?? options.trim?.start,
     }
-  }, [clipA, clipB, compression, dropI, dropP, effect, intensity, range, frameRange, mask, repeat, seed, trim])
+  }, [clipA, clipB, compression, dropI, dropP, effect, intensity, range, frameRange, trimToFrameRange, sectionStart, mask, repeat, seed, trim])
   const currentJob = useRef(job)
   currentJob.current = job
 
@@ -169,7 +176,7 @@ export default function EffectPreview({
           key: job.key, resultUrl, referenceUrl, matchedReference: Boolean(reference),
           referenceTrim: !reference && job.options.trim ? { ...job.options.trim } : undefined,
           aspectRatio: currentAspectRatio.current,
-          sourceStart: job.options.trim?.start ?? 0,
+          sourceStart: job.sourceStart ?? 0,
           comparisonNote,
         }
         pendingRef.current = candidate

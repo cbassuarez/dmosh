@@ -68,9 +68,20 @@ export async function withFfmpegJob<T>(
   scope.signal?.addEventListener('abort', abort, { once: true })
   try {
     if (scope.signal?.aborted) throw abortError()
-    const result = await render()
-    if (scope.signal?.aborted) throw abortError()
-    return result
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await render()
+        if (scope.signal?.aborted) throw abortError()
+        return result
+      } catch (error) {
+        // A WASM memory trap leaves the worker unusable for later commands.
+        // File cleanup has settled at this point. Retry once in a fresh worker
+        // while this job still owns the queue, unless the UI cancelled it.
+        if (scope.signal?.aborted || !scope.worker || !/memory access out of bounds/i.test(String(error))) throw error
+        abort()
+        if (attempt > 0) throw error
+      }
+    }
   } catch (error) {
     if (scope.signal?.aborted) throw abortError()
     throw error

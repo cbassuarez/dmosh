@@ -74,12 +74,25 @@ export function rasterizeMask(mask: EffectMask | undefined, width: number, heigh
   return pixels
 }
 
+export interface FrameRun { start: number; end: number; affected: boolean }
+
+/** The export retains a slice of the source. The effect gate is independent. */
+export function frameRuns(count: number, interval?: FrameInterval, trimToRange = false): FrameRun[] {
+  validateFrameInterval(interval, count)
+  if (!interval) return [{ start: 0, end: count, affected: true }]
+  const middle = { start: interval.in, end: interval.out, affected: !interval.invert }
+  if (trimToRange) return [middle]
+  return [
+    { start: 0, end: interval.in, affected: !!interval.invert },
+    middle,
+    { start: interval.out, end: count, affected: !!interval.invert },
+  ].filter(({ start, end }) => start < end)
+}
+
 /** Split before transformation so input-frame boundaries survive added frames. */
 export function transformFrameRuns<T>(frames: T[], interval: FrameInterval | undefined, transform: (run: T[]) => T[]): T[] {
-  validateFrameInterval(interval, frames.length)
-  if (!interval) return transform(frames)
-  const before = frames.slice(0, interval.in), selected = frames.slice(interval.in, interval.out), after = frames.slice(interval.out)
-  return interval.invert
-    ? [...(before.length ? transform(before) : []), ...selected, ...(after.length ? transform(after) : [])]
-    : [...before, ...transform(selected), ...after]
+  return frameRuns(frames.length, interval).flatMap(({ start, end, affected }) => {
+    const run = frames.slice(start, end)
+    return affected ? transform(run) : run
+  })
 }

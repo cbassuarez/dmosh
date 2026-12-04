@@ -120,10 +120,14 @@
   touch-action: pan-y;
 }
 .comparison-stage:has(.comparison-range:focus-visible) { outline: 2px solid #242424; outline-offset: 4px; }
-.comparison-labels { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.comparison-labels { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .comparison-labels span { font: 400 12px/1.6 'IBM Plex Mono', ui-monospace, monospace; }
-.comparison-play { min-width: 44px; min-height: 32px; padding: 0; border: 0; background: none; color: inherit; font: 400 12px/1.6 'IBM Plex Mono', ui-monospace, monospace; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.comparison-play:focus-visible { outline: 2px solid #242424; outline-offset: 4px; }
+.comparison-choice { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
+.comparison-effect { min-width: 0; max-width: 100%; min-height: 36px; padding: 5px 24px 5px 8px; border: 1px solid #dedede; border-radius: 0; background: #fff; color: #404040; font: 400 12px/1.6 'IBM Plex Mono', ui-monospace, monospace; cursor: pointer; }
+.comparison-effect:focus-visible { outline: 2px solid #242424; outline-offset: 3px; }
+.document .comparison-note, .document .comparison-status { margin: 8px 0 0; font-size: 12px; line-height: 1.5; }
+.document .comparison-status:empty { margin: 0; }
+.comparison-keyboard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .video-comparison [hidden] { display: none !important; }
 .document ul, .document ol { margin: 0 0 16px; padding-left: 20px; }
 .document li { margin: 8px 0; }

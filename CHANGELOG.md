@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.4.0 - 2026-12-04
+
+- Set a frame-accurate effect range with Section while exporting the full
+  clip by default. Optionally trim to the range or invert where the effect applies.
+- Preserve variable frame timing and keep clean footage in sync with its audio
+  after effects that add, remove or reorder frames.
+- Toggle the effect mask with an icon button and edit or invert the saved mask
+  separately.
+- Compare eight effects on the flower clip and preview 34 labeled settings by
+  hovering an effect or its slider. Previewing a setting leaves the slider value
+  unchanged.
+- Show the MP4 export format in Output and recover browser renders after a WASM
+  worker memory fault.
+
 ## v0.3.0 - 2026-12-03
 
 - Compare the original and processed video with a draggable divider and shared

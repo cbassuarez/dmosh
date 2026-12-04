@@ -16,6 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         seed: 0x6d6f_7368,
         range: None,
         frame_range: None,
+        trim_to_frame_range: false,
         mask: None,
         comparison: false,
         trim: None,

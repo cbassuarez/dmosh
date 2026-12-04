@@ -9,8 +9,10 @@ declare module 'mp4box' {
     codec: string
     nb_samples: number
     timescale: number
+    duration: number
     movie_duration: number
     movie_timescale: number
+    edits?: { segment_duration: number; media_time: number }[]
     video: { width: number; height: number }
   }
 

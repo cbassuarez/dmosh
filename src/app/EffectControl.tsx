@@ -12,5 +12,5 @@ interface Props {
 export default function EffectControl({ effect, value, onChange, disabled }: Props) {
   const control = getEffectControl(effect)
   if (!control) return null
-  return <DetentedSlider {...control} value={value} valueText={effectValueText(effect, value)} ariaValueText={effectAriaValueText(effect, value)} description={effectControlDescription(effect, value)} onChange={onChange} disabled={disabled} />
+  return <DetentedSlider {...control} demoEffect={effect} value={value} valueText={effectValueText(effect, value)} ariaValueText={effectAriaValueText(effect, value)} description={effectControlDescription(effect, value)} onChange={onChange} disabled={disabled} />
 }

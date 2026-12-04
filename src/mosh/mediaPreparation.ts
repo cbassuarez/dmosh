@@ -1,5 +1,6 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
 import { onFfmpegLog, onFfmpegProgress } from './ffmpeg'
+import type { AudioSpan } from './sectionTiming'
 
 export interface ClipTrim { start: number; end: number }
 export interface PreparedSource {
@@ -85,6 +86,7 @@ export async function prepareMoshSource(
   maxDimension: number,
   rawTrim?: ClipTrim,
   onProgress?: (ratio: number, phase: string) => void,
+  preserveFrameTiming = true,
 ): Promise<PreparedSource> {
   const trim = validateTrim(rawTrim)
   // The standard export is960px. Preparing that edge for a360px preview lets
@@ -94,7 +96,7 @@ export async function prepareMoshSource(
   if (!Number.isFinite(max)) throw new Error('Invalid output dimensions.')
   let identity = identities.get(file)
   if (!identity) { identity = ++nextIdentity; identities.set(file, identity) }
-  const key = JSON.stringify([identity, max, trim?.start ?? 0, trim?.end ?? null])
+  const key = JSON.stringify([identity, max, trim?.start ?? 0, trim?.end ?? null, preserveFrameTiming])
   pruneCache(Date.now())
   const hit = cache.get(key)
   if (hit) {
@@ -125,6 +127,7 @@ export async function prepareMoshSource(
       ...trimInputArgs(trim), '-i', input, ...trimDurationArgs(trim),
       '-map', '0:v:0', '-an', '-vf', filter,
       '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '16', '-pix_fmt', 'yuv420p',
+      ...(preserveFrameTiming ? ['-vsync', '0', '-enc_time_base', '-1'] : []),
       ...(color ? BT709_ARGS : []), '-movflags', '+faststart', output,
     ], (ratio) => onProgress?.(ratio, hdr ? 'Preparing SDR section' : 'Preparing section'))
     const bytes = await ff.readFile(output) as Uint8Array
@@ -143,6 +146,7 @@ export async function restoreSourceAudio(
   hasAudio: boolean,
   rawTrim?: ClipTrim,
   videoDurationSeconds?: number,
+  spans?: AudioSpan[],
 ): Promise<Blob> {
   if (videoDurationSeconds !== undefined && (!Number.isFinite(videoDurationSeconds) || videoDurationSeconds <= 0)) {
     throw new Error('The rendered video has an invalid duration.')
@@ -155,14 +159,16 @@ export async function restoreSourceAudio(
   try {
     await ff.writeFile(videoName, new Uint8Array(await video.arrayBuffer()))
     await ff.writeFile(sourceName, new Uint8Array(await original.arrayBuffer()))
-    const filter = [
-      ...(trim ? [`atrim=duration=${trim.end - trim.start}`] : []),
-      'asetpts=PTS-STARTPTS', 'apad',
-    ].join(',')
+    const input = spans ? ['-i', sourceName] : [...trimInputArgs(trim), '-i', sourceName]
+    const audio = spans ? sectionAudioArgs(spans) : [
+      '-map', '1:a:0', '-af', [
+        ...(trim ? [`atrim=duration=${trim.end - trim.start}`] : []),
+        'asetpts=PTS-STARTPTS', 'apad',
+      ].join(','),
+    ]
     await execChecked(ff, [
-      '-i', videoName, ...trimInputArgs(trim), '-i', sourceName,
-      '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac',
-      '-af', filter, '-shortest',
+      '-i', videoName, ...input,
+      '-map', '0:v:0', ...audio, '-c:v', 'copy', '-c:a', 'aac', '-shortest',
       // GPU output has a known exact frame duration. Cap AAC interleave/padding
       // at that endpoint rather than extending the container by a few packets.
       ...(videoDurationSeconds !== undefined ? ['-t', String(videoDurationSeconds)] : []),
@@ -173,4 +179,16 @@ export async function restoreSourceAudio(
   } catch (error) {
     throw new Error(`Could not keep the source audio. ${error instanceof Error ? error.message : 'Try rendering again.'}`)
   } finally { await removeFiles(ff, [videoName, sourceName, output]) }
+}
+
+function sectionAudioArgs(spans: AudioSpan[]): string[] {
+  // Keep source audio order within each run. Only that run is shortened or
+  // padded; the next clean run resumes at its own source audio timestamp.
+  const inputs = spans.map((_, index) => `[as${index}]`).join('')
+  const outputs = spans.map((_, index) => `[ar${index}]`).join('')
+  const split = spans.length === 1 ? 'anull' : `asplit=${spans.length}`
+  const filters = spans.map(({ start, end, duration }, index) =>
+    `[as${index}]atrim=start=${start.toFixed(6)}:end=${end.toFixed(6)},asetpts=PTS-STARTPTS,apad,atrim=duration=${duration.toFixed(6)}[ar${index}]`)
+  const join = spans.length === 1 ? `${outputs}anull[a]` : `${outputs}concat=n=${spans.length}:v=0:a=1[a]`
+  return ['-filter_complex', [`[1:a:0]aresample=async=1:first_pts=0,apad,${split}${inputs}`, ...filters, join].join(';'), '-map', '[a]']
 }

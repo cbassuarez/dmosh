@@ -16,6 +16,8 @@ use crate::ops::{
     DropTargets,
 };
 
+mod section;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MoshOptions {
@@ -34,9 +36,12 @@ pub struct MoshOptions {
     pub seed: u32,
     #[serde(default)]
     pub range: Option<(f32, f32)>,
-    /// Exact input-section frame interval, before any duplication or reordering.
+    /// Exact source frame interval, before any duplication or reordering.
     #[serde(default)]
     pub frame_range: Option<FrameInterval>,
+    /// Export only the source frames within the exact interval, before inversion.
+    #[serde(default)]
+    pub trim_to_frame_range: bool,
     /// Decoded-image selection; absent preserves the existing codec path.
     #[serde(default)]
     pub mask: Option<EffectMask>,
@@ -316,6 +321,17 @@ fn transform_frame_runs(chunks: &[Chunk], opts: &MoshOptions) -> Vec<Chunk> {
     let before = &chunks[..interval.start];
     let selected = &chunks[interval.start..interval.out];
     let after = &chunks[interval.out..];
+    if opts.trim_to_frame_range {
+        // A selected P-frame can depend on any earlier frame. Keep this prefix
+        // for decoder pre-roll and discard it before compositing the export.
+        let mut out = before.to_vec();
+        out.extend(if interval.invert {
+            selected.to_vec()
+        } else {
+            apply_single(&opts.effect, selected, opts)
+        });
+        return out;
+    }
     let mut out = if interval.invert && !before.is_empty() {
         apply_single(&opts.effect, before, opts)
     } else {
@@ -431,18 +447,22 @@ fn ffmpeg_bin() -> String {
 }
 
 fn ff(args: &[&str]) -> Result<(), String> {
+    ff_log(args, "error").map(|_| ())
+}
+
+fn ff_log(args: &[&str], level: &str) -> Result<String, String> {
     let bin = ffmpeg_bin();
     let output = Command::new(&bin)
-        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-hide_banner", "-loglevel", level, "-y"])
         .args(args)
         .output()
         .map_err(|e| format!("could not run ffmpeg ('{bin}'): {e}"))?;
     if !output.status.success() {
         let tail = String::from_utf8_lossy(&output.stderr);
-        let tail = &tail[tail.len().saturating_sub(600)..];
+        let tail = &tail[tail.ceil_char_boundary(tail.len().saturating_sub(600))..];
         return Err(format!("ffmpeg failed: {tail}"));
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
 fn fit_filter(max: u32) -> String {
@@ -469,24 +489,44 @@ const BT709_ARGS: [&str; 8] = [
 ];
 
 /// Inspect input stream metadata without decoding a media frame. FFmpeg exits
-/// with 1 because this deliberately has no output. Only the first video stream
-/// description is retained; camera/location metadata is not exposed to the UI.
-fn video_description(input: &Path) -> Result<String, String> {
+/// with 1 because this deliberately has no output. Keep only the video stream
+/// description, its duration when needed, and whether audio is present.
+fn source_streams(input: &Path, need_duration: bool) -> Result<(String, bool, Option<f64>), String> {
     let bin = ffmpeg_bin();
-    let output = Command::new(&bin)
+    let mut command = Command::new(&bin);
+    if need_duration {
+        command.args(["-loglevel", "trace"]);
+    }
+    let output = command
         .args(["-hide_banner", "-i", &input.to_string_lossy()])
         .output()
         .map_err(|e| format!("could not inspect source video ('{bin}'): {e}"))?;
-    String::from_utf8_lossy(&output.stderr)
+    let description = String::from_utf8_lossy(&output.stderr);
+    let video = description
         .lines()
         .find(|line| line.contains("Stream #") && line.contains("Video:"))
         .map(str::to_owned)
-        .ok_or_else(|| "could not read a video stream from this file".into())
+        .ok_or_else(|| "could not read a video stream from this file".to_string())?;
+    let audio = description
+        .lines()
+        .any(|line| line.contains("Stream #") && line.contains("Audio:"));
+    let duration = video.split_once("Stream #0:").and_then(|(_, stream)| {
+        let index = stream.split(|ch: char| !ch.is_ascii_digit()).next()?;
+        let marker = format!("stream {index}: start_time: ");
+        description.lines().find_map(|line| {
+            let (_, metadata) = line.split_once(&marker)?;
+            let (_, duration) = metadata.split_once(" duration: ")?;
+            duration.split_whitespace().next()?.parse().ok()
+        })
+    });
+    Ok((video, audio, duration))
 }
 
 struct PreparedAvi {
     parsed: crate::avi::ParsedAvi,
     bt709: bool,
+    has_audio: bool,
+    clock: Option<section::SourceClock>,
 }
 
 fn transcode_to_chunks(
@@ -496,8 +536,9 @@ fn transcode_to_chunks(
     gop: u32,
     qscale: u32,
     trim: Option<Trim>,
+    exact_frames: bool,
 ) -> Result<PreparedAvi, String> {
-    let description = video_description(input)?;
+    let (description, has_audio, duration) = source_streams(input, exact_frames && trim.is_none())?;
     let hdr = description.contains("arib-std-b67") || description.contains("smpte2084");
     // Transform HDR pixels before assigning SDR metadata. Untagged inputs are
     // preserved without guessing a transfer function or labelling them709.
@@ -506,7 +547,15 @@ fn transcode_to_chunks(
     } else {
         vfilter.to_owned()
     };
+    let filter = if exact_frames {
+        format!("showinfo=checksum=0,{},{filter}", section::ORDINAL_CLOCK)
+    } else {
+        filter
+    };
     let mut args = section_input_args(input, trim);
+    if exact_frames {
+        args.extend(["-map".into(), "0:v:0".into()]);
+    }
     args.extend([
         "-an".into(),
         "-vf".into(),
@@ -521,9 +570,13 @@ fn transcode_to_chunks(
         gop.to_string(),
         "-bf".into(),
         "0".into(),
-        out_avi.to_string_lossy().into_owned(),
     ]);
-    ff(&args.iter().map(String::as_str).collect::<Vec<_>>()).map_err(|error| {
+    if exact_frames {
+        args.extend(section::ORDINAL_ARGS.map(str::to_owned));
+    }
+    args.push(out_avi.to_string_lossy().into_owned());
+    let level = if exact_frames { "info" } else { "error" };
+    let log = ff_log(&args.iter().map(String::as_str).collect::<Vec<_>>(), level).map_err(|error| {
         if hdr && error.contains("No such filter") {
             "this ffmpeg build cannot convert HDR footage; use the bundled desktop ffmpeg or convert the source to SDR".into()
         } else { error }
@@ -532,6 +585,10 @@ fn transcode_to_chunks(
     Ok(PreparedAvi {
         parsed: parse_avi(&bytes)?,
         bt709: hdr || description.contains("bt709"),
+        has_audio,
+        clock: exact_frames
+            .then(|| section::SourceClock::from_log(&log, duration))
+            .transpose()?,
     })
 }
 
@@ -587,13 +644,19 @@ fn transcode_clean(
     output: &Path,
     vfilter: &str,
     trim: Option<Trim>,
+    exact_frames: bool,
 ) -> Result<crate::avi::ParsedAvi, String> {
-    let description = video_description(input)?;
+    let (description, _, _) = source_streams(input, false)?;
     let hdr = description.contains("arib-std-b67") || description.contains("smpte2084");
     let filter = if hdr {
         format!("{vfilter},{HDR_TO_SDR_FILTER}")
     } else {
         vfilter.to_owned()
+    };
+    let filter = if exact_frames {
+        format!("{},{filter}", section::ORDINAL_CLOCK)
+    } else {
+        filter
     };
     let mut args = section_input_args(input, trim);
     args.extend([
@@ -608,8 +671,11 @@ fn transcode_clean(
         "1".into(),
         "-pix_fmt".into(),
         "yuv420p".into(),
-        output.to_string_lossy().into_owned(),
     ]);
+    if exact_frames {
+        args.extend(section::ORDINAL_ARGS.map(str::to_owned));
+    }
+    args.push(output.to_string_lossy().into_owned());
     ff(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
     parse_avi(&std::fs::read(output).map_err(|error| error.to_string())?)
 }
@@ -619,22 +685,26 @@ struct SelectionInputs {
     alpha: PathBuf,
     layout: AviLayout,
     count: usize,
+    preroll: usize,
+    clock: Option<section::OutputClock>,
 }
 
 fn prepare_selection(
     source: &Path,
     dir: &Path,
-    original: &crate::avi::ParsedAvi,
+    prepared: &PreparedAvi,
     output: &[Chunk],
     opts: &MoshOptions,
     trim: Option<Trim>,
 ) -> Result<SelectionInputs, String> {
+    let original = &prepared.parsed;
     let layout = avi_layout(&original.head)?;
     let clean = transcode_clean(
         source,
         &dir.join("clean-source.avi"),
         &fit_filter(opts.max_dimension),
         trim,
+        prepared.clock.is_some(),
     )?;
     let clean_layout = avi_layout(&clean.head)?;
     if clean.chunks.len() != original.chunks.len()
@@ -647,7 +717,16 @@ fn prepare_selection(
             "clean and moshed source frames have different counts, dimensions or cadence".into(),
         );
     }
-    let origins = output_origins(&original.chunks, output)?;
+    let preroll = if opts.trim_to_frame_range {
+        opts.frame_range.as_ref().map_or(0, |interval| interval.start)
+    } else {
+        0
+    };
+    let origins = output_origins(&original.chunks, &output[preroll..])?;
+    let clock = prepared.clock.as_ref()
+        .zip(opts.frame_range.as_ref())
+        .map(|(clock, interval)| clock.output(dir, &origins, interval, opts.trim_to_frame_range))
+        .transpose()?;
     let clean_path = dir.join("clean-output.avi");
     let clean_chunks: Vec<_> = origins
         .iter()
@@ -676,6 +755,8 @@ fn prepare_selection(
         alpha: alpha_path,
         layout,
         count: origins.len(),
+        preroll,
+        clock,
     })
 }
 
@@ -697,8 +778,8 @@ fn encode_transition_reference(
         // the existing effect bytes, rather than inventing a mismatched wipe.
         return Ok(());
     }
-    let clean_a = transcode_clean(&inputs[0], &dir.join("clean-a.avi"), filter, None)?;
-    let clean_b = transcode_clean(&inputs[1], &dir.join("clean-b.avi"), filter, None)?;
+    let clean_a = transcode_clean(&inputs[0], &dir.join("clean-a.avi"), filter, None, false)?;
+    let clean_b = transcode_clean(&inputs[1], &dir.join("clean-b.avi"), filter, None, false)?;
     for (original, clean) in [(a, &clean_a), (b, &clean_b)] {
         let expected = avi_layout(&original.head)?;
         let actual = avi_layout(&clean.head)?;
@@ -731,6 +812,7 @@ fn encode_transition_reference(
         &inputs[0],
         None,
         bt709,
+        None,
     )
 }
 
@@ -756,19 +838,33 @@ fn encode_selection_to_mp4(
     let mut args = color.clone();
     args.extend(["-i".into(), selection.clean.to_string_lossy().into_owned()]);
     args.extend(color.clone());
+    let effect_filter = if selection.preroll > 0 {
+        format!("trim=start_frame={},setpts=PTS-STARTPTS,format=yuv420p", selection.preroll)
+    } else {
+        "format=yuv420p".into()
+    };
+    let selection_filter = format!("[0:v]format=yuv420p[clean];[1:v]{effect_filter}[mosh];[2:v]split=3[my][mu][mv];[mu]scale=iw/2:ih/2:flags=neighbor[cu];[mv]scale=iw/2:ih/2:flags=neighbor[cv];[my][cu][cv]mergeplanes=0x001020:format=yuv420p[alpha];[clean][mosh][alpha]maskedmerge=planes=7[selected]");
     args.extend(["-i".into(), avi.to_string_lossy().into_owned(),
         "-f".into(), "rawvideo".into(), "-pixel_format".into(), "gray".into(),
         "-video_size".into(), format!("{}x{}", selection.layout.width, selection.layout.height),
         "-framerate".into(), format!("{}/{}", selection.layout.rate, selection.layout.scale),
         "-i".into(), selection.alpha.to_string_lossy().into_owned(),
-        "-filter_complex".into(), "[0:v]format=yuv420p[clean];[1:v]format=yuv420p[mosh];[2:v]split=3[my][mu][mv];[mu]scale=iw/2:ih/2:flags=neighbor[cu];[mv]scale=iw/2:ih/2:flags=neighbor[cv];[my][cu][cv]mergeplanes=0x001020:format=yuv420p[alpha];[clean][mosh][alpha]maskedmerge=planes=7[selected]".into(),
+        "-filter_complex".into(), selection_filter,
         "-map".into(), "[selected]".into(), "-frames:v".into(), selection.count.to_string(),
         "-c:v".into(), "libx264".into(), "-crf".into(), "20".into(), "-preset".into(), "veryfast".into(),
         "-pix_fmt".into(), "yuv420p".into(), "-movflags".into(), "+faststart".into(), "-an".into()]);
     args.extend(color);
+    if let Some(clock) = &selection.clock {
+        args.extend(
+            section::video_args(&clock.bitstream_filter.to_string_lossy()).map(str::to_string),
+        );
+    }
     args.push(video.to_string_lossy().into_owned());
     ff(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
     if keep_audio {
+        if let Some(clock) = &selection.clock {
+            return clock.mux_audio(&video, source, trim, out);
+        }
         let mut audio = vec!["-i".into(), video.to_string_lossy().into_owned()];
         audio.extend(section_input_args(source, trim));
         audio.extend([
@@ -816,6 +912,7 @@ fn encode_to_mp4(
     audio_src: &Path,
     trim: Option<Trim>,
     bt709: bool,
+    clock: Option<&section::OutputClock>,
 ) -> Result<(), String> {
     let color_args: &[&str] = if bt709 { &BT709_ARGS } else { &[] };
     let input_name = avi_path.to_string_lossy();
@@ -884,6 +981,10 @@ fn encode_to_mp4(
         "-an",
     ]);
     args.extend_from_slice(color_args);
+    let filter = clock.map(|clock| clock.bitstream_filter.to_string_lossy());
+    if let Some(filter) = filter.as_deref() {
+        args.extend(section::video_args(filter));
+    }
     let output_name = out_path.to_string_lossy();
     args.push(&output_name);
     ff(&args)
@@ -961,9 +1062,9 @@ pub fn mosh(
         let h = (((opts.max_dimension as f32 * 9.0 / 16.0) / 2.0).round() as u32) * 2;
         let vf = normalize_filter(w, h);
         progress(0.05, "transcoding clip A");
-        let a = transcode_to_chunks(&inputs[0], &dir.join("a.avi"), &vf, gop, qscale, None)?;
+        let a = transcode_to_chunks(&inputs[0], &dir.join("a.avi"), &vf, gop, qscale, None, false)?;
         progress(0.4, "transcoding clip B");
-        let b = transcode_to_chunks(&inputs[1], &dir.join("b.avi"), &vf, gop, qscale, None)?;
+        let b = transcode_to_chunks(&inputs[1], &dir.join("b.avi"), &vf, gop, qscale, None, false)?;
         progress(0.8, "moshing");
         let output_chunks = transition(&a.parsed.chunks, &b.parsed.chunks, targets, opts.intensity);
         let moshed = write_avi(&a.parsed.head, &output_chunks);
@@ -977,6 +1078,7 @@ pub fn mosh(
             &inputs[0],
             None,
             a.bt709 && b.bt709,
+            None,
         )?;
         if opts.comparison {
             encode_transition_reference(
@@ -1001,7 +1103,11 @@ pub fn mosh(
         gop,
         qscale,
         trim,
+        opts.frame_range.is_some(),
     )?;
+    if parsed.clock.as_ref().is_some_and(|clock| clock.count() != parsed.parsed.chunks.len()) {
+        return Err("prepared frames do not match the decoded source timestamps".into());
+    }
     validate_frame_interval(opts.frame_range.as_ref(), parsed.parsed.chunks.len())?;
     validate_mask(opts.mask.as_ref(), parsed.parsed.chunks.len())?;
     progress(0.55, "moshing");
@@ -1013,21 +1119,21 @@ pub fn mosh(
     if opts.frame_range.is_some() || opts.mask.is_some() || opts.comparison {
         progress(0.6, "preparing clean selection");
         let selection =
-            prepare_selection(&inputs[0], &dir, &parsed.parsed, &moshed_chunks, opts, trim)?;
+            prepare_selection(&inputs[0], &dir, &parsed, &moshed_chunks, opts, trim)?;
         progress(0.75, "compositing selection");
         if opts.frame_range.is_some() || opts.mask.is_some() {
             encode_selection_to_mp4(
                 &m,
                 &out,
                 &selection,
-                opts.keep_audio,
+                opts.keep_audio && (selection.clock.is_none() || parsed.has_audio),
                 &inputs[0],
                 trim,
                 parsed.bt709,
             )?;
         } else {
             // Asking for comparison must not alter the actual effect encode.
-            encode_to_mp4(&m, &out, opts.keep_audio, &inputs[0], trim, parsed.bt709)?;
+            encode_to_mp4(&m, &out, opts.keep_audio, &inputs[0], trim, parsed.bt709, None)?;
         }
         if opts.comparison {
             encode_to_mp4(
@@ -1037,10 +1143,11 @@ pub fn mosh(
                 &inputs[0],
                 trim,
                 parsed.bt709,
+                selection.clock.as_ref(),
             )?;
         }
     } else {
-        encode_to_mp4(&m, &out, opts.keep_audio, &inputs[0], trim, parsed.bt709)?;
+        encode_to_mp4(&m, &out, opts.keep_audio, &inputs[0], trim, parsed.bt709, None)?;
     }
     progress(1.0, "done");
     Ok(out)
@@ -1089,6 +1196,7 @@ mod tests {
             seed: default_seed(),
             range: Some((0.4, 0.6)),
             frame_range: None,
+            trim_to_frame_range: false,
             mask: None,
             comparison: false,
             trim: None,
@@ -1371,6 +1479,37 @@ mod tests {
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&description.stderr).contains("Audio:"));
+        remove_result(&out);
+    }
+
+    #[test]
+    fn trimmed_final_vfr_frame_uses_presentation_duration_and_decoder_preroll() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let input = dir.0.join("variable.mp4");
+        ff(&[
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=24:duration=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+            "-vf", "select='not(eq(mod(n,3),1))'", "-fps_mode", "vfr",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            &input.to_string_lossy(),
+        ]).unwrap();
+        let mut opts = options("bloom", true);
+        opts.intensity = 0.4;
+        opts.frame_range = Some(FrameInterval { start: 31, out: 32, invert: false });
+        opts.trim_to_frame_range = true;
+        opts.comparison = true;
+
+        let out = mosh(&[input], &opts, &|_, _| {}).unwrap();
+        let reference = out.with_file_name("clean-reference.mp4");
+        for path in [&out, &reference] {
+            let (_, has_audio, duration) = source_streams(path, true).unwrap();
+            assert_eq!(has_audio, path == &out);
+            assert!((duration.unwrap() - 0.125).abs() < 0.00001);
+            assert_eq!(rgb_frames(path, 160, 90).len(), 3);
+        }
         remove_result(&out);
     }
 
@@ -1954,7 +2093,7 @@ mod tests {
             b"intentionally unreadable media for mux failure",
         )
         .unwrap();
-        let error = encode_to_mp4(&avi, &output, true, &invalid_audio, None, false).unwrap_err();
+        let error = encode_to_mp4(&avi, &output, true, &invalid_audio, None, false, None).unwrap_err();
         assert!(
             error.contains("ffmpeg failed"),
             "error should reach the caller: {error}"
@@ -2005,7 +2144,7 @@ mod tests {
                 &hdr.to_string_lossy(),
             ])
             .unwrap();
-            assert!(video_description(&hdr).unwrap().contains(transfer));
+            assert!(source_streams(&hdr, false).unwrap().0.contains(transfer));
 
             // Deliberately mislabel identical HDR samples only in the control.
             // Comparing full exports shows the implementation transforms pixel
@@ -2028,7 +2167,7 @@ mod tests {
             opts.range = None;
             let converted = mosh(&[hdr], &opts, &|_, _| {}).unwrap();
             let control = mosh(&[relabelled], &opts, &|_, _| {}).unwrap();
-            let description = video_description(&converted).unwrap();
+            let description = source_streams(&converted, false).unwrap().0;
             assert!(description.contains("bt709"), "{transfer}: {description}");
             assert!(!description.contains(transfer));
             assert_eq!(frame_hashes(&converted).1.len(), 6);
@@ -2076,7 +2215,7 @@ mod tests {
             opts.intensity = 0.0;
             opts.range = None;
             let out = mosh(&[input.clone()], &opts, &|_, _| {}).unwrap();
-            let description = video_description(&out).unwrap();
+            let description = source_streams(&out, false).unwrap().0;
             assert_eq!(
                 description.contains("bt709"),
                 tagged,
