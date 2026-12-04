@@ -283,6 +283,23 @@ describe('phone footage workflow state', () => {
     expect(screen.queryByRole('dialog', { name: 'Fixture mask editor' })).toBeNull()
   })
 
+  it('gives the mask and side-by-side keys the same key style and tooltip', async () => {
+    await act(async () => { render(<MoshApp />) })
+    const keys = [screen.getByRole('button', { name: 'Mask effect' }), screen.getByRole('button', { name: 'Comparison slider' })]
+    for (const key of keys) {
+      expect(key.classList.contains('gel-key')).toBe(true)
+      expect(key.querySelector('.gel-key-cap .gel-symbol')).toBeTruthy()
+      expect(key.hasAttribute('title')).toBe(false)
+      const tip = document.getElementById(key.getAttribute('aria-describedby')!)
+      expect(tip?.getAttribute('role')).toBe('tooltip')
+      expect(tip?.className).toBe(document.getElementById(keys[0].getAttribute('aria-describedby')!)?.className)
+    }
+    const comparison = keys[1]
+    expect(document.getElementById(comparison.getAttribute('aria-describedby')!)?.textContent).toBe('Show the effect preview only.')
+    fireEvent.click(comparison)
+    expect(document.getElementById(comparison.getAttribute('aria-describedby')!)?.textContent).toBe('Show the source and effect preview side by side.')
+  })
+
   it('bypasses an inverted mask without losing it or remapping it after a Section edit', async () => {
     render(<MoshApp />)
     await importPhone()

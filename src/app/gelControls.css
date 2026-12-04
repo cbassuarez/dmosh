@@ -147,6 +147,46 @@
 @keyframes gel-spin { to { transform: rotate(1turn); } }
 @keyframes gel-appear { from { opacity: 0; } }
 
+/* Square latching keys (mask, side-by-side). Same well and cap as Export:
+   flush at rest, proud on hover, recessed while latched or pressed. */
+.gel-key {
+  position: relative;
+  display: block;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #999b95;
+  background: linear-gradient(#82847d, #aaa9a4 14%, #a6a5a0);
+  color: #555750;
+}
+.gel-key-cap {
+  position: absolute;
+  inset: 1px 1px 2px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(165deg, #f7f5ef, #efede7 25%, #dedcd6);
+  box-shadow: inset 1px 1px 0 #ffffffe6, inset -1px -1px 0 #999a9375, 0 1px 0 #797b73;
+  transform: translateY(0);
+  transition: transform 105ms cubic-bezier(.18,.74,.25,1), box-shadow 105ms ease-out;
+}
+.gel-key-cap > * { grid-area: 1 / 1; }
+.gel-key:hover:not([aria-disabled='true'], [aria-pressed='true']) .gel-key-cap {
+  transform: translateY(-1px);
+  box-shadow: inset 1px 1px 0 white, inset -1px -1px 0 #95978eaa, 0 2px 0 #8e9087;
+}
+.gel-key[aria-pressed='true'] .gel-key-cap {
+  transform: translateY(1.5px);
+  background: linear-gradient(165deg, #efede7, #e7e5df 25%, #d9d7d1);
+  box-shadow: inset 0 1px 0 #a9aaa3, inset 1px 0 0 #c9cac1, inset 0 0 0 40px #45463f0c;
+}
+.gel-key:active:not([aria-disabled='true']) .gel-key-cap {
+  transform: translateY(1.9px);
+  box-shadow: inset 0 1px 0 #868980, inset 0 0 0 40px #33352f11;
+  transition-duration: 60ms;
+}
+.gel-key:focus-visible { outline: 2px solid #303030; outline-offset: 2px; }
+.gel-key[aria-disabled='true'] { cursor: not-allowed; border-color: #c8c9c4; color: #9a9c96; }
+.gel-key[aria-disabled='true'] .gel-key-cap { background: #f1f1ee; box-shadow: none; }
+
 /* The white inspector only lights the mark that carries the value. */
 .gel-tool .gel-symbol { transition: filter var(--gel-tail) ease-out; }
 .gel-tool[aria-pressed='true'] .gel-symbol { filter: drop-shadow(0 0 6px var(--gel-spill)); }
@@ -201,13 +241,14 @@
   .gel-lamp, .gel-export-light .gel-symbol { filter: none !important; }
   .gel-lamp::before, .gel-tool .gel-symbol, .gel-export[aria-busy='true'] .gel-symbol, .gel-chip,
   .gel-check, .gel-check::before, .editor-workspace .section-options input, .editor-workspace .section-options input::before,
-  .gel-effect-cap, .gel-export-cap { transition: none; }
+  .gel-effect-cap, .gel-export-cap, .gel-key-cap { transition: none; }
   .editor-workspace .dmosh-range::-webkit-slider-thumb { transition: none; }
   .editor-workspace .dmosh-range::-moz-range-thumb { transition: none; }
 }
 @media (forced-colors: active) {
-  .gel-effect, .gel-export { background: Canvas; border: 1px solid ButtonText; }
-  .gel-effect-cap, .gel-export-cap { background: ButtonFace; color: ButtonText; box-shadow: none; }
+  .gel-effect, .gel-export, .gel-key { background: Canvas; border: 1px solid ButtonText; }
+  .gel-effect-cap, .gel-export-cap, .gel-key-cap { background: ButtonFace; color: ButtonText; box-shadow: none; }
+  .gel-key[aria-pressed='true'] .gel-key-cap { border: 2px solid Highlight; }
   .gel-effect[aria-pressed='true'] .gel-effect-cap { color: Highlight; border-inline-start: 2px solid Highlight; }
   .gel-export-light .gel-symbol::before { forced-color-adjust: none; background: ButtonText; }
   .gel-lamp { border: 1px solid ButtonText; background: Canvas; }
@@ -217,7 +258,7 @@
   .gel-lamp::before { display: none; }
   .gel-symbol::before, .gel-tool[aria-pressed='true'] .gel-symbol::before { forced-color-adjust: none; background: ButtonText; }
   .gel-export:disabled:not([aria-busy='true']) .gel-symbol::before { background: GrayText; }
-  .gel-effect:focus-visible, .gel-export:focus-visible { outline-color: Highlight; }
+  .gel-effect:focus-visible, .gel-export:focus-visible, .gel-key:focus-visible { outline-color: Highlight; }
   .editor-workspace .dmosh-range::-webkit-slider-thumb { forced-color-adjust: none; background: ButtonText; }
   .editor-workspace .dmosh-range::-moz-range-thumb { forced-color-adjust: none; background: ButtonText; }
 }

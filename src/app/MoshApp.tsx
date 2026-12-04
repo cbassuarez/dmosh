@@ -317,7 +317,6 @@ export default function MoshApp() {
   const exporting = working || saving || choosing
   const controlsDisabled = exporting || updates.installing
   const maskDisabled = !clipA || readingFrames || controlsDisabled
-  const maskHelpId = useId()
 
   const urlA = useMemo(() => (clipA ? URL.createObjectURL(clipA) : null), [clipA])
   const urlB = useMemo(() => (clipB ? URL.createObjectURL(clipB) : null), [clipB])
@@ -738,30 +737,19 @@ export default function MoshApp() {
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {!needsTwo && (
-                    <div className="group/mask relative">
-                      <button type="button" aria-label="Mask effect" aria-describedby={maskHelpId} aria-pressed={mask ? maskEnabled : undefined}
-                        aria-haspopup={mask ? undefined : 'dialog'} aria-disabled={maskDisabled}
-                        onClick={() => {
-                          if (maskDisabled) return
-                          if (!mask) { setMaskOpen(true); return }
-                          setMaskEnabled(enabled => !enabled)
-                          setView('preview')
-                        }}
-                        className={`gel-tool peer relative grid h-9 w-9 place-items-center border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 ${maskEnabled ? 'border-neutral-800 bg-neutral-800 text-white' : 'border-neutral-300 text-neutral-700 hover:border-neutral-500'}`}>
-                        <span className="gel-symbol gel-mask" aria-hidden="true" />
-                        {mask && !maskEnabled && <span aria-hidden="true" className="pointer-events-none absolute h-px w-3 -rotate-45 bg-current" />}
-                      </button>
-                      <span id={maskHelpId} role="tooltip" className="invisible pointer-events-none absolute left-0 top-full z-10 mt-2 w-48 border border-neutral-300 bg-white px-2 py-1 text-[11px] leading-tight text-neutral-700 shadow-sm group-hover/mask:visible peer-focus-visible:visible">
-                        Limit the effect to a drawn area or tracked subject.
-                      </span>
-                    </div>
+                    <ToolKey label="Mask effect" glyph="gel-mask" tip="Limit the effect to a drawn area or tracked subject."
+                      pressed={mask ? maskEnabled : undefined} hasPopup={!mask} disabled={maskDisabled}
+                      onClick={() => {
+                        if (!mask) { setMaskOpen(true); return }
+                        setMaskEnabled(enabled => !enabled)
+                        setView('preview')
+                      }}>
+                      {mask && !maskEnabled && <span aria-hidden="true" className="pointer-events-none absolute h-px w-3 -rotate-45 bg-current" />}
+                    </ToolKey>
                   )}
-                  <button type="button" aria-label="Comparison slider" aria-pressed={comparisonEnabled}
-                    title={comparisonEnabled ? 'Show effect preview only' : 'Show source and effect preview'} disabled={controlsDisabled}
-                    onClick={() => { setComparisonEnabled(enabled => !enabled); setView('preview') }}
-                    className={`gel-tool grid h-9 w-9 place-items-center border focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-40 ${comparisonEnabled ? 'border-neutral-800 bg-neutral-800 text-white' : 'border-neutral-300 text-neutral-700 hover:border-neutral-500'}`}>
-                    <span className="gel-symbol gel-compare" aria-hidden="true" />
-                  </button>
+                  <ToolKey label="Comparison slider" glyph="gel-compare" pressed={comparisonEnabled} disabled={controlsDisabled}
+                    tip={comparisonEnabled ? 'Show the effect preview only.' : 'Show the source and effect preview side by side.'}
+                    onClick={() => { setComparisonEnabled(enabled => !enabled); setView('preview') }} />
                   {!needsTwo && mask && <button type="button" disabled={controlsDisabled} onClick={() => setMaskOpen(true)} className="px-1 py-2 text-xs text-neutral-600 underline underline-offset-2 disabled:opacity-40">Edit mask</button>}
                 </div>
                 {!needsTwo && mask && <CheckBoxRow checked={Boolean(mask.invert)} disabled={controlsDisabled || !maskEnabled} onClick={() => {
@@ -1024,6 +1012,31 @@ function Label({ children }: { children: React.ReactNode }) {
 }
 
 
+
+/** A square latching key from the gel control set. Its help is a tooltip on
+ * hover or keyboard focus, which also explains the key while it's unavailable;
+ * it stays focusable then and ignores presses. */
+function ToolKey({ label, glyph, tip, pressed, hasPopup, disabled, onClick, children }: {
+  label: string; glyph: string; tip: string; pressed?: boolean; hasPopup?: boolean
+  disabled?: boolean; onClick: () => void; children?: React.ReactNode
+}) {
+  const tipId = useId()
+  return (
+    <div className="group/tool relative">
+      <button type="button" aria-label={label} aria-describedby={tipId} aria-pressed={pressed}
+        aria-haspopup={hasPopup ? 'dialog' : undefined} aria-disabled={Boolean(disabled)}
+        onClick={() => { if (!disabled) onClick() }} className="gel-tool gel-key peer">
+        <span className="gel-key-cap">
+          <span className={`gel-symbol ${glyph}`} aria-hidden="true" />
+          {children}
+        </span>
+      </button>
+      <span id={tipId} role="tooltip" className="invisible pointer-events-none absolute left-0 top-full z-10 mt-2 w-48 border border-neutral-300 bg-white px-2 py-1 text-[11px] leading-tight text-neutral-700 shadow-sm group-hover/tool:visible peer-focus-visible:visible">
+        {tip}
+      </span>
+    </div>
+  )
+}
 
 function Chip({ active, disabled, onClick, children }: { active: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
