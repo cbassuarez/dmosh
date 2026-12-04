@@ -1,7 +1,22 @@
 # Changelog
 
-## Unreleased
+## v0.6.0 - 2026-12-04
 
+- Replace the empty preview's mascot with a live character instead of a
+  looping sprite. Laptops get Lid, a little laptop; desktops get Flatline, a
+  little monitor. It breathes, glances and blinks on its own, follows your
+  cursor, and looks toward Source when you drag a file in. Click it, or leave
+  it idle until it falls asleep. Its glitches are real datamosh moves (bloom,
+  stutter, shuffle, reverse) driven by its own motion. It pauses when hidden
+  and holds still under reduced motion. The desktop app asks the operating
+  system whether it is running on a laptop.
+- On phones, the web editor becomes a full-bleed preview. A Clip / Effect /
+  Tune / Section dock raises its panel, and Download sits in thumb reach. The
+  Effect tab shows each effect's hover film at its current setting.
+- Previews update automatically as you change settings.
+- The mask and side-by-side buttons are now latching keys in the Export key's
+  style, with a shared hover and focus tooltip.
+- Slider labels no longer overlap on narrow tracks.
 - Never show the previous effect's length or keep playing it while a new
   effect renders: the preview dims, holds and blanks its clock until the new
   result is ready. The quick opening sample is gone for the same reason.
