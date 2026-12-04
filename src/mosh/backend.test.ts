@@ -35,7 +35,8 @@ describe('preview cancellation routing', () => {
     const options = { effect: 'bloom' as const, preview: true }
     await activeBackend.process([], options, undefined, controller.signal)
     expect(mocks.scope).not.toHaveBeenCalled()
-    expect(mocks.native).toHaveBeenCalledWith([], options, undefined)
+    // Native work has its own cancellation: the signal reaches it directly.
+    expect(mocks.native).toHaveBeenCalledWith([], options, undefined, controller.signal)
   })
 
   it('keeps configured server rendering outside the browser cancellation scope', async () => {

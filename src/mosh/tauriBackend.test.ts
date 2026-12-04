@@ -10,7 +10,10 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 beforeEach(() => {
   mocks.invoke.mockReset()
-  mocks.invoke.mockImplementation(async (_command: string, args: { comparison?: boolean }) => {
+  let staged = 0
+  mocks.invoke.mockImplementation(async (command: string, args: { comparison?: boolean }) => {
+    if (command === 'stage_source') return `source-${++staged}`
+    if (command === 'cancel_mosh' || command === 'release_source') return undefined
     if (!args.comparison) return new ArrayBuffer(4)
     const envelope = new Uint8Array(16)
     envelope.set([68, 77, 67, 80])
@@ -27,8 +30,9 @@ describe('native request identity', () => {
     const result = await tauriBackend.process([file], {
       effect: 'bloom', keepAudio: true, trim: { start: 4, end: 6 },
     })
+    expect(mocks.invoke).toHaveBeenCalledWith('stage_source', new Uint8Array(await file.arrayBuffer()))
     expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.objectContaining({
-      inputA: new Uint8Array(await file.arrayBuffer()), inputB: null, preview: false,
+      sourceA: expect.stringMatching(/^source-/), sourceB: null, preview: false,
       options: expect.objectContaining({
         effect: 'bloom', compression: null, keepAudio: true, trim: { start: 4, end: 6 }, maxDimension: 1280,
       }),
@@ -115,5 +119,49 @@ describe('native request identity', () => {
     expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.objectContaining({
       options: expect.objectContaining({ compression: expected }),
     }))
+  })
+
+  it('sends each clip across IPC once as a raw body, however many renders follow', async () => {
+    const file = new File(['video'], 'phone.mov')
+    for (const effect of ['bloom', 'shuffle', 'reverse'] as const) {
+      await tauriBackend.process([file], { effect, preview: true })
+    }
+    const stages = mocks.invoke.mock.calls.filter(([command]) => command === 'stage_source')
+    expect(stages).toHaveLength(1)
+    expect(stages[0][1]).toBeInstanceOf(Uint8Array)
+    const renders = mocks.invoke.mock.calls.filter(([command]) => command === 'mosh')
+    expect(renders).toHaveLength(3)
+    for (const [, args] of renders) {
+      expect(args).not.toHaveProperty('inputA')
+      expect(args.sourceA).toBe(renders[0][1].sourceA)
+    }
+  })
+
+  it('cancels the native render when its preview is superseded', async () => {
+    let finish: (value: ArrayBuffer) => void = () => {}
+    mocks.invoke.mockImplementation(async (command: string, args: { job?: string }) => {
+      if (command === 'stage_source') return 'source-x'
+      if (command === 'cancel_mosh') { finish(new ArrayBuffer(0)); return undefined }
+      if (command !== 'mosh') return undefined
+      return new Promise<ArrayBuffer>((resolve) => { finish = resolve; void args })
+    })
+    const controller = new AbortController()
+    const render = tauriBackend.process([new File(['video'], 'clip.mp4')], { effect: 'bloom', preview: true }, undefined, controller.signal)
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.anything()))
+    const job = mocks.invoke.mock.calls.find(([command]) => command === 'mosh')![1].job
+    controller.abort()
+    const error = await render.then(() => null, (reason: unknown) => reason)
+    expect((error as DOMException | null)?.name).toBe('AbortError')
+    expect(mocks.invoke).toHaveBeenCalledWith('cancel_mosh', { job })
+  })
+
+  it('reports a native cancellation as an abort, not a failed render', async () => {
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'stage_source') return 'source-y'
+      throw 'render cancelled'
+    })
+    const error = await tauriBackend.process([new File(['video'], 'clip.mp4')], { effect: 'bloom', preview: true })
+      .then(() => null, (reason: unknown) => reason)
+    expect((error as DOMException | null)?.name).toBe('AbortError')
   })
 })

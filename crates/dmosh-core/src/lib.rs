@@ -5,4 +5,4 @@ pub mod avi;
 pub mod mosh;
 pub mod ops;
 
-pub use mosh::{mosh, EffectMask, FrameInterval, MaskPoint, MoshOptions, Progress, Trim};
+pub use mosh::{mosh, mosh_job, EffectMask, Job, CANCELLED, FrameInterval, MaskPoint, MoshOptions, Progress, Trim};

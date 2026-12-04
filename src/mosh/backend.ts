@@ -56,7 +56,7 @@ export const activeBackend: MoshBackend = {
     }
     if (isTauri()) {
       const { tauriBackend } = await import('./tauriBackend')
-      return tauriBackend.process(inputs, options, onProgress)
+      return tauriBackend.process(inputs, options, onProgress, signal)
     }
     return clientBackend.process(inputs, options, onProgress, signal)
   },

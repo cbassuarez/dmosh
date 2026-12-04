@@ -49,30 +49,45 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('effect preview requests', () => {
-  it('plays real opening frames during inspection, then swaps to the full preview when decoded', async () => {
-    const options = { ...props, effect: 'bloom' as const, trim: undefined, range: undefined, allowOpeningSample: true }
-    const view = render(<EffectPreview {...options} preparingSource enabled={false} />)
-    expect(mocks.process).toHaveBeenCalledOnce()
-    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'bloom', preview: true, trim: { start: 0, end: 0.75 } })
-    await advance(0)
-    loadPending(view.container)
-    const first = shownResult(view.container)
-    expect(first).toBeTruthy()
-    expect(screen.getByRole('status').textContent).toContain('Opening frames')
-    view.rerender(<EffectPreview {...options} frameRange={{ in: 0, out: 250 }} />)
-    await advance()
-    expect(mocks.process.mock.calls[1][1].trim).toBeUndefined()
-    expect(shownResult(view.container)).toBe(first)
-    loadPending(view.container)
-    expect(shownResult(view.container)).not.toBe(first)
-    expect(screen.queryByText(/Opening frames/)).toBeNull()
-  })
-
-  it('waits for the full clip when the effect depends on later frames', async () => {
-    render(<EffectPreview {...props} trim={undefined} range={undefined} effect="reverse" allowOpeningSample preparingSource enabled={false} />)
+  it('renders nothing while the source is being read and holds the source dimmed', async () => {
+    const view = render(<EffectPreview {...props} trim={undefined} range={undefined} effect="bloom" preparingSource enabled={false} />)
     await advance()
     expect(mocks.process).not.toHaveBeenCalled()
+    const stage = view.container.querySelector('.preview-comparison-stage') as HTMLElement
+    expect(stage.dataset.busy).toBe('true')
+    expect(view.container.querySelector('.preview-transport-clock')?.getAttribute('data-time')).toBe('–:––.–– / –:––.––')
   })
+
+  it('never shows a previous effect\'s length or keeps playing it while the next effect renders', async () => {
+    const view = render(<EffectPreview {...props} />)
+    await advance()
+    loadPending(view.container)
+    const stage = view.container.querySelector('.preview-comparison-stage') as HTMLElement
+    expect(stage.dataset.busy).toBeUndefined()
+    const shown = shownResult(view.container)!
+    const pause = vi.mocked(HTMLMediaElement.prototype.pause)
+    pause.mockClear()
+    mocks.process.mockReturnValueOnce(new Promise<Blob>(() => {}))
+    view.rerender(<EffectPreview {...props} effect="shuffle" />)
+    expect(shownResult(view.container)).toBe(shown)
+    expect(stage.dataset.busy).toBe('true')
+    expect(pause.mock.contexts).toContain(shown)
+    expect(view.container.querySelector('.preview-transport-clock')?.getAttribute('data-time')).toBe('–:––.–– / –:––.––')
+    expect(screen.getByRole('status').textContent).toContain('Rendering new preview')
+    expect(screen.getByRole('slider', { name: 'Preview position' })).toHaveProperty('disabled', true)
+  })
+
+  it('reports the decoded preview length, and none while a newer one renders', async () => {
+    const onPreviewLength = vi.fn()
+    const view = render(<EffectPreview {...props} onPreviewLength={onPreviewLength} />)
+    await advance()
+    loadPending(view.container)
+    expect(onPreviewLength).toHaveBeenLastCalledWith(8)
+    mocks.process.mockReturnValueOnce(new Promise<Blob>(() => {}))
+    view.rerender(<EffectPreview {...props} effect="shuffle" onPreviewLength={onPreviewLength} />)
+    expect(onPreviewLength).toHaveBeenLastCalledWith(null)
+  })
+
   it('reports source preparation, render progress and decode before the preview is ready', async () => {
     const onLifecycleChange = vi.fn()
     let finish!: (blob: Blob) => void
@@ -122,7 +137,7 @@ describe('effect preview requests', () => {
     view.rerender(<EffectPreview {...props} intensity={0.9} comparisonEnabled={false} />)
     expect(shownResult(view.container)).toBe(result)
     expect(screen.queryByLabelText('Original preview')).toBeNull()
-    expect(screen.getByRole('status').textContent).toContain('showing previous result')
+    expect(screen.getByRole('status').textContent).toContain('Rendering new preview')
     await advance()
     expect(shownResult(view.container)).toBe(result)
     loadPending(view.container)
@@ -238,7 +253,7 @@ describe('effect preview requests', () => {
     view.rerender(<EffectPreview {...props} clipA={replacement} sourceUrl="blob:other-source" trim={{ start: 10, end: 14 }} />)
     expect(shownResult(view.container)).toBe(result)
     expect(reference.src).toBe('blob:preview-2')
-    expect(screen.getByRole('status').textContent).toContain('showing previous result')
+    expect(screen.getByRole('status').textContent).toContain('Rendering new preview')
     await advance()
     await act(async () => { finish(finished) })
     expect(shownResult(view.container)).toBe(result)

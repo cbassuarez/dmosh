@@ -1,14 +1,15 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
 import { getFFmpeg } from './ffmpeg'
 import { resolveCodecCompression } from './codecCompression'
-import { BT709_ARGS, execChecked, fitVideoFilter, prepareMoshSource, restoreSourceAudio, validateTrim, type ClipTrim } from './mediaPreparation'
+import { BT709_ARGS, execChecked, x264Preset, fitVideoFilter, prepareMoshSource, restoreSourceAudio, validateTrim, type ClipTrim } from './mediaPreparation'
 import { parseAvi, writeAvi, type AviChunk } from './avi'
 import { frameRuns, validateMask, type EffectMask, type FrameInterval } from './selection'
 import { aviVideoLayout, COMPOSITE_FILES, prepareSelectionComposite, prepareTransitionReference, type CompositeInputs } from './selectionComposite'
-import { inspectFrameTimeline } from './frameTimeline'
+import { inspectFrameTimeline, type FrameTimeline } from './frameTimeline'
 import { FRAME_ORDINAL_ARGS, FRAME_ORDINAL_FILTER, sectionTiming, sectionVideoArgs } from './sectionTiming'
 import { motionExtractionGraph, motionOffsetFrames } from './motionExtraction'
 import { attachComparisonNote, attachRenderReference } from './renderArtifacts'
+import { cachedTranscode, storeTranscode, transcodeKey } from './transcodeCache'
 import {
   bloom,
   bloomBurst,
@@ -138,6 +139,9 @@ async function transcodeToChunks(
     motionBlackBackground?: boolean
   } = {},
 ): Promise<{ head: Uint8Array; chunks: AviChunk[] }> {
+  const key = transcodeKey(file, 'effect', vfilter, gop, qscale, ordinalClock, motionOffset ?? null, Boolean(motionBlackBackground))
+  const cached = cachedTranscode(key)
+  if (cached) { onProgress?.(1); return cached }
   await ff.writeFile(inName, await fileBytes(file))
   const filter = ordinalClock ? `${vfilter},${FRAME_ORDINAL_FILTER}` : vfilter
   // Lower quality (higher qscale) is what makes the mosh read: coarse residuals
@@ -167,7 +171,20 @@ async function transcodeToChunks(
   const avi = (await ff.readFile(outName)) as Uint8Array
   const parsed = parseAvi(avi)
   if (ordinalClock) parsed.chunks = parsed.chunks.filter(frame => frame.data.length > 0)
+  storeTranscode(key, parsed)
   return parsed
+}
+
+// Container timestamps of one prepared section never change between effects.
+const timelines = new WeakMap<Blob, Promise<FrameTimeline>>()
+function frameTimeline(file: Blob): Promise<FrameTimeline> {
+  let timeline = timelines.get(file)
+  if (!timeline) {
+    timeline = inspectFrameTimeline(file)
+    timeline.catch(() => timelines.delete(file))
+    timelines.set(file, timeline)
+  }
+  return timeline
 }
 
 /**
@@ -180,6 +197,7 @@ async function encodeToMp4(
   color: 'bt709' | null,
   onProgress?: (ratio: number) => void,
   composite?: CompositeInputs,
+  preview = false,
 ): Promise<Blob> {
   await ff.writeFile('m.avi', aviBytes)
   const videoName = 'out.mp4'
@@ -194,7 +212,9 @@ async function encodeToMp4(
       ...(composite?.inputArgs ?? []),
       ...(composite?.filter ? ['-filter_complex', composite.filter, '-map', '[v]'] : []),
       '-c:v', 'libx264',
-      '-preset', 'veryfast', // fast bake — preset doesn't affect the mosh look
+      // The mosh look is fixed in the AVI; the preset only trades encode
+      // speed for file size. Previews take the fastest bake.
+      '-preset', x264Preset(preview),
       '-crf', '20',
       '-pix_fmt', 'yuv420p',
       ...sectionVideoArgs(composite?.timing),
@@ -303,7 +323,7 @@ export async function datamosh(
     const sameClock = clockA[0] * clockB[1] === clockB[0] * clockA[1]
     const reference = (options.preview || options.comparison) && sameClock ? await prepareTransitionReference(ff, [
       { file: preparedA.file, chunks: a.chunks }, { file: preparedB.file, chunks: b.chunks },
-    ], output, nf, color) : undefined
+    ], output, nf, color, options.preview) : undefined
 
     onProgress?.(0.82, 'Encoding')
     let blob = await encodeToMp4(
@@ -311,6 +331,8 @@ export async function datamosh(
       moshed,
       color,
       (r) => onProgress?.(0.82 + r * 0.18, keepAudio ? 'Encoding + audio' : 'Encoding'),
+      undefined,
+      options.preview,
     )
     if (keepAudio) blob = await restoreSourceAudio(ff, blob, inputs[0], preparedA.hasAudio)
     onProgress?.(1, 'Done')
@@ -321,7 +343,7 @@ export async function datamosh(
   const prepared = await prepareMoshSource(ff, inputs[0], maxDim, trim, (r, p) => onProgress?.(r * 0.35, p))
   const extractingMotion = options.effect === 'motionExtraction'
   const timedPreview = options.preview && trim && !options.range && !options.mask
-  const timeline = options.frameRange || extractingMotion || timedPreview ? await inspectFrameTimeline(prepared.file) : undefined
+  const timeline = options.frameRange || extractingMotion || timedPreview ? await frameTimeline(prepared.file) : undefined
   const interval = options.frameRange ?? (timeline ? { in: 0, out: timeline.timestamps.length } : undefined)
   const preparationPhase = extractingMotion ? 'Extracting motion' : 'Transcoding'
   onProgress?.(0.35, preparationPhase)
@@ -356,7 +378,7 @@ export async function datamosh(
   const moshed = writeAvi(head, [...chunks.slice(0, decodePrefix), ...output])
   const composite = options.mask || interval || options.preview || options.comparison
     ? await prepareSelectionComposite(ff, prepared.file, chunks, output, head, maxDim, prepared.color, {
-      mask: options.mask, interval, decodePrefix,
+      mask: options.mask, interval, decodePrefix, preview: options.preview,
       previewStartTime: options.preview && timeline ? timeline.startTime ?? 0 : undefined,
       timing: timeline && runs ? origins => sectionTiming(timeline, origins, runs) : undefined,
     })
@@ -369,6 +391,7 @@ export async function datamosh(
     prepared.color,
     (r) => onProgress?.(0.6 + r * 0.35, 'Encoding'),
     composite,
+    options.preview,
   )
   if (keepAudio) {
     onProgress?.(0.98, 'Keeping audio')

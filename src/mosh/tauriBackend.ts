@@ -37,9 +37,35 @@ function toRustOptions(o: MoshOptions) {
 
 const bytesOf = async (file: File) => new Uint8Array(await file.arrayBuffer())
 
+// Each clip crosses IPC once, as a raw binary body, and the native side keeps
+// it with a cache of its effect-independent transcodes. Inside an arguments
+// object Tauri would serialize every byte as a JSON number on every preview.
+const staged = new WeakMap<File, Promise<string>>()
+// ES2021 API; the project's type library targets ES2020.
+interface Registry { register(target: object, value: string): void }
+const Finalizer = (globalThis as { FinalizationRegistry?: new (cleanup: (value: string) => void) => Registry }).FinalizationRegistry
+const release = Finalizer ? new Finalizer((id) => { void invoke('release_source', { id }).catch(() => {}) }) : null
+
+function stage(file: File): Promise<string> {
+  let id = staged.get(file)
+  if (!id) {
+    id = bytesOf(file).then(bytes => invoke<string>('stage_source', bytes))
+    id.then(value => release?.register(file, value), () => staged.delete(file))
+    staged.set(file, id)
+  }
+  return id
+}
+
+let nextJob = 0
+
+function abortError(): DOMException {
+  return new DOMException('Render cancelled', 'AbortError')
+}
+
 export const tauriBackend: MoshBackend = {
   id: 'tauri',
-  process: async (inputs, options, onProgress) => {
+  process: async (inputs, options, onProgress, signal) => {
+    if (signal?.aborted) throw abortError()
     let opts = options
     if (opts.effect === 'flow') {
       // GPU optical-flow runs in the webview; fall back to native Bloom if the
@@ -56,18 +82,32 @@ export const tauriBackend: MoshBackend = {
     const channel = new Channel<ProgressMsg>()
     if (onProgress) channel.onmessage = (m) => onProgress(m.progress, m.phase)
 
-    const inputA = await bytesOf(inputs[0])
-    const inputB = inputs[1] ? await bytesOf(inputs[1]) : null
+    const sourceA = await stage(inputs[0])
+    const sourceB = inputs[1] ? await stage(inputs[1]) : null
+    if (signal?.aborted) throw abortError()
 
     const comparison = Boolean(opts.preview || opts.comparison)
-    const out = await invoke<ArrayBuffer>('mosh', {
-      inputA,
-      inputB,
-      options: toRustOptions(opts),
-      preview: opts.preview ?? false,
-      comparison,
-      onProgress: channel,
-    })
+    const job = `job-${++nextJob}`
+    const cancel = () => { void invoke('cancel_mosh', { job }).catch(() => {}) }
+    signal?.addEventListener('abort', cancel, { once: true })
+    let out: ArrayBuffer
+    try {
+      out = await invoke<ArrayBuffer>('mosh', {
+        sourceA,
+        sourceB,
+        job,
+        options: toRustOptions(opts),
+        preview: opts.preview ?? false,
+        comparison,
+        onProgress: channel,
+      })
+    } catch (error) {
+      if (signal?.aborted || String(error).includes('render cancelled')) throw abortError()
+      throw error
+    } finally {
+      signal?.removeEventListener('abort', cancel)
+    }
+    if (signal?.aborted) throw abortError()
     if (!comparison) return new Blob([out], { type: 'video/mp4' })
     const bytes = new Uint8Array(out)
     if (bytes.length < 9 || String.fromCharCode(...bytes.subarray(0, 4)) !== 'DMCP') throw new Error('The desktop app did not return a matched comparison.')

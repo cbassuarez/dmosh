@@ -1,12 +1,15 @@
 mod license;
 mod dock_icon;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::ipc::{Channel, Response};
+use tauri::ipc::{Channel, InvokeBody, Request, Response};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,14 +24,81 @@ fn write_temp(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<PathBuf
     Ok(p)
 }
 
+/// Clips the webview has handed over once. Each lives in its own directory
+/// next to the cache of its effect-independent transcodes, so changing the
+/// effect neither re-sends the clip nor re-transcodes it.
+struct Sources {
+    root: PathBuf,
+    next: AtomicU64,
+    staged: Mutex<HashMap<String, PathBuf>>,
+}
+
+impl Sources {
+    fn new() -> Self {
+        Self {
+            root: std::env::temp_dir().join(format!("dmosh-sources-{}", std::process::id())),
+            next: AtomicU64::new(0),
+            staged: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn source(&self, id: &str) -> Result<PathBuf, String> {
+        self.staged
+            .lock()
+            .map_err(|_| "source registry unavailable")?
+            .get(id)
+            .map(|dir| dir.join("source"))
+            .ok_or_else(|| "this clip is no longer loaded; open it again".into())
+    }
+}
+
+/// Cancel flags of running renders, by the webview's job id.
+#[derive(Default)]
+struct Jobs(Mutex<HashMap<String, Arc<AtomicBool>>>);
+
+/// Receive a clip once, as a raw binary body. JSON would encode every byte
+/// as a decimal number and multiply the transfer several times over.
+#[tauri::command]
+async fn stage_source(request: Request<'_>, sources: State<'_, Sources>) -> Result<String, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("stage_source expects the clip as raw bytes".into());
+    };
+    let id = sources.next.fetch_add(1, Ordering::Relaxed).to_string();
+    let dir = sources.root.join(&id);
+    std::fs::create_dir_all(dir.join("cache")).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("source"), bytes).map_err(|e| e.to_string())?;
+    sources.staged.lock().map_err(|_| "source registry unavailable")?.insert(id.clone(), dir);
+    Ok(id)
+}
+
+#[tauri::command]
+fn release_source(id: String, sources: State<'_, Sources>) {
+    if let Some(dir) = sources.staged.lock().ok().and_then(|mut staged| staged.remove(&id)) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[tauri::command]
+fn cancel_mosh(job: String, jobs: State<'_, Jobs>) {
+    if let Some(flag) = jobs.0.lock().ok().and_then(|jobs| jobs.get(&job).cloned()) {
+        flag.store(true, Ordering::SeqCst);
+    }
+}
+
 /// Datamosh one or two clips with the native engine. Input clips are passed as
 /// raw bytes (Tauri transfers ArrayBuffers efficiently); the moshed MP4 is
 /// returned as bytes. Heavy work runs off the UI thread.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn mosh(
     app: AppHandle,
-    input_a: Vec<u8>,
+    sources: State<'_, Sources>,
+    jobs: State<'_, Jobs>,
+    input_a: Option<Vec<u8>>,
     input_b: Option<Vec<u8>>,
+    source_a: Option<String>,
+    source_b: Option<String>,
+    job: Option<String>,
     mut options: dmosh_core::MoshOptions,
     on_progress: Channel<ProgressMsg>,
     preview: Option<bool>,
@@ -44,6 +114,21 @@ async fn mosh(
         options.max_dimension = options.max_dimension.clamp(2, 360);
         options.keep_audio = false;
     }
+    let staged_a = source_a.as_deref().map(|id| sources.source(id)).transpose()?;
+    let staged_b = source_b.as_deref().map(|id| sources.source(id)).transpose()?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Some(job) = &job {
+        jobs.0.lock().map_err(|_| "job registry unavailable")?.insert(job.clone(), cancel.clone());
+    }
+    // Transcodes are cached per staged clip; a two-clip transition is cheap
+    // to redo and keeps its existing uncached path.
+    let engine_job = dmosh_core::Job {
+        cancel,
+        cache: staged_a
+            .as_ref()
+            .filter(|_| staged_b.is_none() && input_b.is_none())
+            .and_then(|source| source.parent().map(|dir| dir.join("cache"))),
+    };
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let work = std::env::temp_dir().join(format!(
             "dmosh-job-{}-{}",
@@ -55,15 +140,28 @@ async fn mosh(
         ));
         std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
 
-        let mut inputs = vec![write_temp(&work, "a.in", &input_a)?];
-        if let Some(b) = input_b {
+        let mut inputs = vec![match (staged_a, input_a) {
+            (Some(path), _) => path,
+            (None, Some(bytes)) => write_temp(&work, "a.in", &bytes)?,
+            (None, None) => return Err("no input clip".into()),
+        }];
+        if let Some(path) = staged_b {
+            inputs.push(path);
+        } else if let Some(b) = input_b {
             inputs.push(write_temp(&work, "b.in", &b)?);
         }
 
         let progress = |p: f32, phase: &str| {
             let _ = on_progress.send(ProgressMsg { progress: p, phase: phase.to_string() });
         };
-        let out = dmosh_core::mosh(&inputs, &options, &progress)?;
+        let out = dmosh_core::mosh_job(&inputs, &options, &progress, &engine_job);
+        let out = match out {
+            Ok(out) => out,
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&work);
+                return Err(error);
+            }
+        };
         let bytes = std::fs::read(&out).map_err(|e| e.to_string())?;
         let bytes = if comparison {
             let reference = match std::fs::read(out.with_file_name("clean-reference.mp4")) {
@@ -88,7 +186,13 @@ async fn mosh(
         Ok(bytes)
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string());
+    if let Some(job) = &job {
+        if let Ok(mut jobs) = jobs.0.lock() {
+            jobs.remove(job);
+        }
+    }
+    let result = result??;
 
     // Count a successful mosh against the trial (no-op in self-compiled builds).
     if !preview {
@@ -237,11 +341,14 @@ pub fn run() {
                 let _ = app.emit("menu", id);
             }
         })
-        .invoke_handler(tauri::generate_handler![mosh, write_file, license_status, activate, updater_enabled])
+        .manage(Sources::new())
+        .manage(Jobs::default())
+        .invoke_handler(tauri::generate_handler![mosh, stage_source, release_source, cancel_mosh, write_file, license_status, activate, updater_enabled])
         .build(tauri::generate_context!())
         .expect("error while building dmosh")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                let _ = std::fs::remove_dir_all(&app.state::<Sources>().root);
                 dock_icon::shutdown(app);
             }
         });

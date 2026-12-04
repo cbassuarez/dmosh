@@ -2,11 +2,16 @@
 //! Mirrors `src/mosh/datamosh.ts` but shells out to a native ffmpeg (no wasm
 //! ceiling, multithreaded, libx264 — we distribute directly, so GPL is fine).
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
-use std::io::{BufWriter, Write};
+use std::hash::{Hash, Hasher};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -458,23 +463,114 @@ fn ffmpeg_bin() -> String {
     std::env::var("DMOSH_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string())
 }
 
+/// Error returned when a job's cancel flag stops it. Callers match on it.
+pub const CANCELLED: &str = "render cancelled";
+
+/// Per-job controls for an app that runs several renders over one session.
+/// `cancel` kills the running ffmpeg and stops before the next step. `cache`
+/// is a directory, private to one immutable source file, where the
+/// effect-independent transcodes are kept so a new effect reuses them.
+#[derive(Clone, Default)]
+pub struct Job {
+    pub cancel: Arc<AtomicBool>,
+    pub cache: Option<PathBuf>,
+}
+
+thread_local! {
+    static JOB: RefCell<Option<Job>> = const { RefCell::new(None) };
+}
+
+fn current_job() -> Option<Job> {
+    JOB.with(|job| job.borrow().clone())
+}
+
+fn cancelled(job: &Option<Job>) -> bool {
+    job.as_ref().is_some_and(|job| job.cancel.load(Ordering::SeqCst))
+}
+
+/// `mosh` under a cancellable job with an optional transcode cache.
+pub fn mosh_job(
+    inputs: &[PathBuf],
+    opts: &MoshOptions,
+    progress: &Progress,
+    job: &Job,
+) -> Result<PathBuf, String> {
+    struct Reset(Option<Job>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            JOB.with(|job| *job.borrow_mut() = previous);
+        }
+    }
+    let _reset = Reset(JOB.with(|current| current.replace(Some(job.clone()))));
+    let result = mosh(inputs, opts, progress);
+    match result {
+        // A step can fail because cancellation killed its process.
+        Err(_) if job.cancel.load(Ordering::SeqCst) => Err(CANCELLED.into()),
+        other => other,
+    }
+}
+
 fn ff(args: &[&str]) -> Result<(), String> {
     ff_log(args, "error").map(|_| ())
 }
 
 fn ff_log(args: &[&str], level: &str) -> Result<String, String> {
+    let job = current_job();
+    if cancelled(&job) {
+        return Err(CANCELLED.into());
+    }
     let bin = ffmpeg_bin();
-    let output = Command::new(&bin)
-        .args(["-hide_banner", "-loglevel", level, "-y"])
+    let mut child = Command::new(&bin)
+        .args(["-hide_banner", "-nostdin", "-loglevel", level, "-y"])
         .args(args)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("could not run ffmpeg ('{bin}'): {e}"))?;
-    if !output.status.success() {
-        let tail = String::from_utf8_lossy(&output.stderr);
-        let tail = &tail[tail.ceil_char_boundary(tail.len().saturating_sub(600))..];
+    // Drain stderr concurrently so a verbose log cannot block the process.
+    let mut pipe = child.stderr.take().ok_or("could not read ffmpeg output")?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        bytes
+    });
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if cancelled(&job) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return Err(CANCELLED.into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let stderr = reader.join().unwrap_or_default();
+    let stderr = String::from_utf8_lossy(&stderr);
+    if !status.success() {
+        let tail = &stderr[stderr.ceil_char_boundary(stderr.len().saturating_sub(600))..];
         return Err(format!("ffmpeg failed: {tail}"));
     }
-    Ok(String::from_utf8_lossy(&output.stderr).into_owned())
+    Ok(stderr.into_owned())
+}
+
+/// A cache file for one effect-independent transcode of one source file.
+fn cache_entry(kind: &str, key: &impl Hash) -> Option<PathBuf> {
+    let dir = current_job()?.cache?;
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    Some(dir.join(format!("{kind}-{:016x}", hasher.finish())))
+}
+
+/// Write via a temporary name so an interrupted job never leaves a partial entry.
+fn store_cache(path: &Path, bytes: &[u8]) {
+    let partial = path.with_extension("partial");
+    if std::fs::write(&partial, bytes).is_ok() {
+        let _ = std::fs::rename(&partial, path);
+    }
 }
 
 fn fit_filter(max: u32) -> String {
@@ -541,7 +637,7 @@ struct PreparedAvi {
     clock: Option<section::SourceClock>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash)]
 enum AviEncoding {
     Mpeg4 { gop: u32, qscale: u32 },
     MotionExtraction {
@@ -558,6 +654,30 @@ fn transcode_to_chunks(
     trim: Option<Trim>,
     exact_frames: bool,
 ) -> Result<PreparedAvi, String> {
+    // Every single-clip effect starts from this same transcode; only the
+    // frame surgery afterwards differs. Reuse it across effect changes.
+    let trim_key = trim.map(|trim| (trim.start.to_bits(), trim.end.to_bits()));
+    let entry = cache_entry("transcode", &(input, trim_key, vfilter, encoding, exact_frames));
+    if let Some(entry) = &entry {
+        if let (Ok(bytes), Ok(meta)) = (
+            std::fs::read(entry.with_extension("avi")),
+            std::fs::read_to_string(entry.with_extension("meta")),
+        ) {
+            let mut lines = meta.splitn(4, '\n');
+            let bt709 = lines.next() == Some("1");
+            let has_audio = lines.next() == Some("1");
+            let duration = lines.next().and_then(|value| value.parse().ok());
+            let log = lines.next().unwrap_or("");
+            return Ok(PreparedAvi {
+                parsed: parse_avi(&bytes)?,
+                bt709,
+                has_audio,
+                clock: exact_frames
+                    .then(|| section::SourceClock::from_log(log, duration))
+                    .transpose()?,
+            });
+        }
+    }
     let (description, has_audio, duration) = source_streams(input, exact_frames && trim.is_none())?;
     let hdr = description.contains("arib-std-b67") || description.contains("smpte2084");
     // Transform HDR pixels before assigning SDR metadata. Untagged inputs are
@@ -639,9 +759,18 @@ fn transcode_to_chunks(
         } else { error }
     })?;
     let bytes = std::fs::read(out_avi).map_err(|e| e.to_string())?;
+    let bt709 = hdr || description.contains("bt709");
+    if let Some(entry) = &entry {
+        let duration = duration.map_or(String::new(), |duration| duration.to_string());
+        store_cache(&entry.with_extension("avi"), &bytes);
+        store_cache(
+            &entry.with_extension("meta"),
+            format!("{}\n{}\n{duration}\n{log}", u8::from(bt709), u8::from(has_audio)).as_bytes(),
+        );
+    }
     Ok(PreparedAvi {
         parsed: parse_avi(&bytes)?,
-        bt709: hdr || description.contains("bt709"),
+        bt709,
         has_audio,
         clock: exact_frames
             .then(|| section::SourceClock::from_log(&log, duration))
@@ -703,6 +832,11 @@ fn transcode_clean(
     trim: Option<Trim>,
     exact_frames: bool,
 ) -> Result<crate::avi::ParsedAvi, String> {
+    let trim_key = trim.map(|trim| (trim.start.to_bits(), trim.end.to_bits()));
+    let entry = cache_entry("clean", &(input, trim_key, vfilter, exact_frames));
+    if let Some(bytes) = entry.as_ref().and_then(|entry| std::fs::read(entry.with_extension("avi")).ok()) {
+        return parse_avi(&bytes);
+    }
     let (description, _, _) = source_streams(input, false)?;
     let hdr = description.contains("arib-std-b67") || description.contains("smpte2084");
     let filter = if hdr {
@@ -734,7 +868,11 @@ fn transcode_clean(
     }
     args.push(output.to_string_lossy().into_owned());
     ff(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
-    parse_avi(&std::fs::read(output).map_err(|error| error.to_string())?)
+    let bytes = std::fs::read(output).map_err(|error| error.to_string())?;
+    if let Some(entry) = &entry {
+        store_cache(&entry.with_extension("avi"), &bytes);
+    }
+    parse_avi(&bytes)
 }
 
 struct SelectionInputs {
@@ -2174,6 +2312,75 @@ mod tests {
         if let Some(dir) = path.parent() {
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+
+    #[test]
+    fn cached_transcodes_reproduce_uncached_effects_and_comparisons() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let input = moving_fixture(&dir.0);
+        let cache = dir.0.join("cache");
+        std::fs::create_dir(&cache).unwrap();
+        let job = Job { cache: Some(cache.clone()), ..Job::default() };
+        for effect in ["bloom", "shuffle", "bloom", "motionExtraction", "motionExtraction"] {
+            let mut opts = options(effect, false);
+            opts.range = None;
+            opts.comparison = true;
+            opts.frame_range = Some(FrameInterval { start: 0, out: 24, invert: false });
+            let plain = mosh(&[input.clone()], &opts, &|_, _| {}).unwrap();
+            let cached = mosh_job(&[input.clone()], &opts, &|_, _| {}, &job).unwrap();
+            for name in ["out.mp4", "clean-reference.mp4"] {
+                assert_eq!(
+                    frame_hashes(&plain.with_file_name(name)).0,
+                    frame_hashes(&cached.with_file_name(name)).0,
+                    "{effect} {name} differs when its transcodes come from the cache",
+                );
+            }
+            remove_result(&plain);
+            remove_result(&cached);
+        }
+        let entries = std::fs::read_dir(&cache).unwrap().count();
+        // One MPEG-4 transcode shared by Bloom and Shuffle and one lossless
+        // Motion transcode (each a stream plus its metadata), and one clean
+        // source shared by all three.
+        assert_eq!(entries, 2 + 2 + 1, "every distinct transcode is stored once");
+    }
+
+    #[test]
+    fn cancelling_a_job_kills_ffmpeg_and_reports_cancellation() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let input = dir.0.join("long.mp4");
+        ff(&[
+            "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=40",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            &input.to_string_lossy(),
+        ])
+        .unwrap();
+        let job = Job::default();
+        let flag = job.cancel.clone();
+        let started = std::time::Instant::now();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let mut opts = options("bloom", false);
+        opts.max_dimension = 1280;
+        let result = mosh_job(&[input], &opts, &|_, _| {}, &job);
+        canceller.join().unwrap();
+        assert_eq!(result.unwrap_err(), CANCELLED);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "cancellation took {:?}",
+            started.elapsed()
+        );
+        // A cancelled job never spawns another process.
+        let job_again = mosh_job(&[dir.0.join("long.mp4")], &opts, &|_, _| {}, &job);
+        assert_eq!(job_again.unwrap_err(), CANCELLED);
     }
 
     #[test]

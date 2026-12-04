@@ -21,7 +21,8 @@
     "tauri:dev": "node scripts/fetch-ffmpeg-sidecar.mjs && tauri dev",
     "tauri:build": "node scripts/fetch-ffmpeg-sidecar.mjs && tauri build",
     "setup:updater-signing": "node scripts/setup-updater-signing.mjs",
-    "brand:dock": "node scripts/make-dock-flower.mjs"
+    "brand:dock": "node scripts/make-dock-flower.mjs",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@ffmpeg/core": "^0.12.10",

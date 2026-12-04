@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Never show the previous effect's length or keep playing it while a new
+  effect renders: the preview dims, holds and blanks its clock until the new
+  result is ready. The quick opening sample is gone for the same reason.
+- Explain why Bloom, Stutter and Peak-frame repeat make the preview longer
+  than the source, and that the Original is held frame-for-frame to match.
+- Faster previews. The desktop app sends each clip to the native engine once
+  instead of re-encoding it into every request, reuses its effect-independent
+  transcodes, and cancels a render as soon as another effect is chosen. In the
+  browser, previews reuse the same transcodes and bake with faster settings.
+- Add Playwright checks for preview timing (`npm run test:e2e`).
+
 ## v0.5.0 - 2026-12-04
 
 - Add Motion lens to reveal movement and changes in light between frames.
