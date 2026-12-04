@@ -13,9 +13,10 @@ interface Props {
 }
 
 const DELAY = 140
-const GAP = 12
+const GAP = 8
 const MARGIN = 8
 const THUMB_RADIUS = 6
+const MAX_DEMO_WIDTH = 144
 
 function placementFor(anchor: HTMLElement, container: HTMLElement): Placement | null {
   const bounds = anchor.getBoundingClientRect()
@@ -28,21 +29,24 @@ function placementFor(anchor: HTMLElement, container: HTMLElement): Placement | 
     if (/auto|scroll|hidden|clip/.test(style.overflowY)) { clip.top = Math.max(clip.top, rect.top); clip.bottom = Math.min(clip.bottom, rect.bottom) }
   }
   if (bounds.left < clip.left - 1 || bounds.right > clip.right + 1 || bounds.top < clip.top - 1 || bounds.bottom > clip.bottom + 1) return null
-  const width = Math.min(320, window.innerWidth - MARGIN * 2, (window.innerHeight - MARGIN * 2) * 16 / 9)
+  const sidebar = container.closest('aside')?.getBoundingClientRect() ?? container.getBoundingClientRect()
+  const leftEdge = Math.max(0, sidebar.left) + MARGIN
+  const rightEdge = Math.min(window.innerWidth, sidebar.right) - MARGIN
+  const topEdge = Math.max(0, sidebar.top) + MARGIN
+  const bottomEdge = Math.min(window.innerHeight, sidebar.bottom) - MARGIN
+  const width = Math.min(MAX_DEMO_WIDTH, (rightEdge - leftEdge) / 2, (bottomEdge - topEdge) * 16 / 9)
   if (width < 80) return null
   const height = width * 9 / 16
-  const sidebar = container.closest('aside')?.getBoundingClientRect() ?? container.getBoundingClientRect()
-  let left = Math.max(bounds.right, sidebar.right) + GAP
-  let top = bounds.top
-  if (left + width > window.innerWidth - MARGIN) {
-    const before = Math.min(bounds.left, sidebar.left) - GAP - width
-    if (before >= MARGIN) left = before
-    else {
-      left = Math.max(MARGIN, Math.min(bounds.left, window.innerWidth - width - MARGIN))
-      top = bounds.bottom + GAP + height <= window.innerHeight - MARGIN ? bounds.bottom + GAP : bounds.top - GAP - height
-    }
+  let top = bounds.top + (bounds.height - height) / 2
+  // Keep the amount control visible while auditioning a setting.
+  if (!(anchor instanceof HTMLButtonElement)) {
+    const above = bounds.top - height - GAP
+    const below = bounds.bottom + GAP
+    if (above >= topEdge) top = above
+    else if (below + height <= bottomEdge) top = below
+    else return null
   }
-  return { left, top: Math.max(MARGIN, Math.min(top, window.innerHeight - height - MARGIN)), width, height }
+  return { left: rightEdge - width, top: Math.max(topEdge, Math.min(top, bottomEdge - height)), width, height }
 }
 
 function DemoVideo({ src, reducedMotion, onError }: { src: string; reducedMotion: boolean; onError: () => void }) {

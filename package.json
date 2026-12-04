@@ -1,7 +1,7 @@
 {
   "name": "dmosh",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "scripts": {
     "copy-ffmpeg-core": "node scripts/copy-ffmpeg-core.mjs",

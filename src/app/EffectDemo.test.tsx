@@ -107,6 +107,9 @@ describe('effect row demonstrations', () => {
     fireEvent.pointerMove(slider, { pointerType: 'mouse', clientX: 220 })
     advance()
     expect(video()?.getAttribute('src')).toContain('bloom-4')
+    const popup = document.querySelector<HTMLElement>('[data-effect-demo-popup]')!
+    const amountControl = slider.closest('[data-effect-demo]')!.getBoundingClientRect()
+    expect(Number.parseFloat(popup.style.top) + Number.parseFloat(popup.style.height)).toBeLessThan(amountControl.top)
     expect((slider as HTMLInputElement).value).toBe('5')
     expect(selected).not.toHaveBeenCalled()
   })
@@ -191,7 +194,7 @@ describe('effect row demonstrations', () => {
     expect(video()).toBeNull()
   })
 
-  it('keeps touch selection intact and fits a keyboard preview in a narrow viewport', () => {
+  it('keeps touch selection intact and contains the small keyboard preview inside the sidebar', () => {
     vi.stubGlobal('innerWidth', 375)
     vi.stubGlobal('innerHeight', 700)
     render(<Fixture />)
@@ -204,8 +207,11 @@ describe('effect row demonstrations', () => {
     act(() => second().focus())
     advance()
     const popup = document.querySelector<HTMLElement>('[data-effect-demo-popup]')!
+    const sidebar = document.querySelector('aside')!.getBoundingClientRect()
     expect(Number.parseFloat(popup.style.left)).toBeGreaterThanOrEqual(8)
-    expect(Number.parseFloat(popup.style.left) + Number.parseFloat(popup.style.width)).toBeLessThanOrEqual(367)
+    expect(Number.parseFloat(popup.style.width)).toBe(144)
+    expect(Number.parseFloat(popup.style.height)).toBe(81)
+    expect(Number.parseFloat(popup.style.left) + Number.parseFloat(popup.style.width)).toBeLessThanOrEqual(sidebar.right - 8)
     expect(Number.parseFloat(popup.style.top) + Number.parseFloat(popup.style.height)).toBeLessThanOrEqual(692)
   })
 })

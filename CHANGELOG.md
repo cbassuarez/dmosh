@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.1 - 2026-12-04
+
+- Keep effect hover previews compact and inside the controls sidebar so the
+  main video stays visible.
+
 ## v0.4.0 - 2026-12-04
 
 - Set a frame-accurate effect range with Section while exporting the full
