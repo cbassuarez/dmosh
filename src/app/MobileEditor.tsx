@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ExternalLink, Github, Info, Menu, Download as DownloadIcon, X } from 'lucide-react'
 import type { MoshEffect } from '../mosh/datamosh'
 import { effectFilm, useReducedMotion, useUniformFit, type MobileTab } from './mobileLayout'
+import { exampleClip } from './exampleClip'
 import './mobileEditor.css'
 
 /** Plays only while on screen; holds the first frame for reduced motion. */
@@ -20,7 +21,7 @@ export function Film({ src, className }: { src: string; className?: string }) {
     observer.observe(element)
     return () => observer.disconnect()
   }, [reduced, src])
-  return <video ref={video} src={src} muted loop playsInline preload="metadata" aria-hidden="true" tabIndex={-1} className={`m-film ${className ?? ''}`} />
+  return <video ref={video} src={exampleClip(src)} muted loop playsInline preload="metadata" aria-hidden="true" tabIndex={-1} className={`m-film ${className ?? ''}`} />
 }
 
 export interface FilmEffect { id: MoshEffect; name: string; value: number }

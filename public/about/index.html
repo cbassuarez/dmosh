@@ -81,7 +81,8 @@
       <figure id="example" class="video-comparison" data-video-comparison>
         <div class="comparison-stage">
           <video data-comparison-video muted loop playsinline preload="none" width="1280" height="360" aria-hidden="true" tabindex="-1">
-            <source src="/examples/effects/shuffle-comparison.mp4" type="video/mp4" />
+            <source src="/examples/effects/shuffle-comparison.mp4" type='video/mp4; codecs="avc1.64001F"' />
+            <source src="/examples/effects/shuffle-comparison.webm" type='video/webm; codecs="vp9"' />
           </video>
           <img src="/examples/effects/poster.jpg" width="640" height="360" alt="Flower footage before processing on the left and after P-frame shuffle on the right." />
           <canvas data-comparison-canvas width="640" height="360" role="img" aria-label="Flower footage before and after datamoshing" hidden></canvas>

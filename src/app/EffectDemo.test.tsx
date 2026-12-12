@@ -97,6 +97,14 @@ describe('effect row demonstrations', () => {
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled()
   })
 
+  it('plays the VP9 copy where the browser has no H.264 decoder', () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockImplementation(type => type.startsWith('video/webm') ? 'probably' : '')
+    render(<Fixture />)
+    hover(first())
+    advance()
+    expect(video()?.getAttribute('src')).toBe('/examples/effects/detents/bloom-4.webm')
+  })
+
   it('updates the row demo with the saved amount and previews slider detents without selecting them', () => {
     const view = render(<Fixture />)
     hover(first())

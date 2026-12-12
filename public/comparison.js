@@ -1,4 +1,9 @@
 // Before and after share one encoded frame. The divider only crops that snapshot.
+// Browsers without an H.264 decoder (Chromium builds without proprietary codecs,
+// such as stock CEF) get the VP9 copy of each clip instead.
+const probe = document.createElement('video');
+const clipExtension = !probe.canPlayType('video/mp4; codecs="avc1.64001F"') && probe.canPlayType('video/webm; codecs="vp9"') ? 'webm' : 'mp4';
+
 function initComparison(figure) {
   const initialVideo = figure.querySelector('[data-comparison-video]');
   const canvas = figure.querySelector('[data-comparison-canvas]');
@@ -108,13 +113,15 @@ function initComparison(figure) {
     figure.setAttribute('aria-busy', 'true');
     announce(`Loading ${label(id)}…`);
     let settled = false, seekStarted = false, waitingForSeek = false, timeout;
+    // A skipped <source> fires error too, so only the last one means nothing could load.
+    const lastSource = next.querySelector('source:last-of-type');
     function detach() {
       clearTimeout(timeout);
       next.removeEventListener('loadeddata', ready);
       next.removeEventListener('canplay', ready);
       next.removeEventListener('seeked', seeked);
       next.removeEventListener('error', fail);
-      next.querySelectorAll('source').forEach(source => source.removeEventListener('error', fail));
+      lastSource?.removeEventListener('error', fail);
     }
     function cancel() { settled = true; detach(); release(next); }
     function fail() {
@@ -178,9 +185,9 @@ function initComparison(figure) {
     next.addEventListener('canplay', ready);
     next.addEventListener('seeked', seeked);
     next.addEventListener('error', fail);
-    next.querySelectorAll('source').forEach(source => source.addEventListener('error', fail));
+    lastSource?.addEventListener('error', fail);
     timeout = setTimeout(fail, 20000);
-    if (!candidate) { next.src = `/examples/effects/${id}-comparison.mp4`; stage.prepend(next); }
+    if (!candidate) { next.src = `/examples/effects/${id}-comparison.${clipExtension}`; stage.prepend(next); }
     next.preload = 'auto';
     next.load(); ready();
   }

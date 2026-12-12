@@ -369,3 +369,7 @@ try {
   await page.waitForFunction(() => window.ready, { timeout: 60000 })
   await (compressionOnly ? renderCompression() : detentsOnly ? renderDetents() : renderGallery())
 } finally { await browser.close(); await server.close() }
+
+// VP9 copies for browsers without an H.264 decoder.
+const fallbacks = spawnSync(process.execPath, [join(root, 'scripts/make-webm-fallbacks.mjs'), out], { stdio: 'inherit' })
+assert.equal(fallbacks.status, 0, 'WebM fallbacks failed.')
