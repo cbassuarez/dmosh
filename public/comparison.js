@@ -10,11 +10,12 @@ function initComparison(figure) {
   const range = figure.querySelector('[data-comparison-range]');
   const divider = figure.querySelector('[data-comparison-divider]');
   const select = figure.querySelector('[data-comparison-effect]');
+  const play = figure.querySelector('[data-comparison-play]');
   const status = figure.querySelector('[data-comparison-status]');
   const transitionNote = figure.querySelector('[data-comparison-transition-note]');
   const poster = figure.querySelector('.comparison-stage img');
   const stage = figure.querySelector('.comparison-stage');
-  if (!initialVideo || !canvas || !range || !divider || !select || !status || !poster || !stage) return;
+  if (!initialVideo || !canvas || !range || !divider || !select || !play || !status || !poster || !stage) return;
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) return;
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -24,6 +25,7 @@ function initComparison(figure) {
   let video = null, frame = null, frameContext = null;
   let current = '', pending = null, request = 0;
   let callback = null, callbackVideo = null, pointer = null;
+  let previewTimer = null;
 
   function label(id) {
     return Array.from(select.options).find(option => option.value === id)?.textContent || 'example';
@@ -53,6 +55,8 @@ function initComparison(figure) {
     draw();
   }
   function cancelFrame() {
+    clearInterval(previewTimer);
+    previewTimer = null;
     if (callback === null) return;
     if (typeof callbackVideo?.cancelVideoFrameCallback === 'function') callbackVideo.cancelVideoFrameCallback(callback);
     else cancelAnimationFrame(callback);
@@ -62,6 +66,7 @@ function initComparison(figure) {
     if (!video || !frameContext || video.readyState < 2) return;
     try { frameContext.drawImage(video, 0, 0); draw(); }
     catch {
+      cancelFrame();
       video.pause();
       announce(`Could not play ${label(current)}. The last frame is still shown.`);
     }
@@ -74,16 +79,43 @@ function initComparison(figure) {
     callback = typeof video.requestVideoFrameCallback === 'function'
       ? video.requestVideoFrameCallback(nextFrame) : requestAnimationFrame(nextFrame);
   }
+  // Some browsers allow silent frames to be decoded but decline play().
+  // Animate the same before/after canvas until the first direct interaction.
+  function previewFrames() {
+    if (!wantsPlayback || !visible || document.hidden || !video.paused) return;
+    if (!Number.isFinite(video.duration) || video.duration <= 0) { play.hidden = false; return; }
+    cancelFrame();
+    play.hidden = true;
+    const start = performance.now() - video.currentTime * 1000;
+    previewTimer = setInterval(() => {
+      // The seeked event draws each frame. Never queue work behind a slow decode.
+      if (!video.seeking) video.currentTime = ((performance.now() - start) / 1000) % video.duration;
+    }, 1000 / 24);
+  }
   function updatePlayback() {
-    if (!video) return;
-    if (!wantsPlayback || !visible || document.hidden) {
-      video.pause(); cancelFrame(); return;
+    // Start during the selection or tap itself. On phones the first frame
+    // may not be available until after play() has been requested.
+    const target = pending?.next || video;
+    if (!target) return;
+    target.autoplay = wantsPlayback && visible && !document.hidden;
+    play.hidden = wantsPlayback;
+    if (!target.autoplay) {
+      target.pause();
+      if (video && video !== target) video.pause();
+      cancelFrame();
+      return;
     }
-    const playingVideo = video;
-    void playingVideo.play().catch(() => {
-      if (video === playingVideo && wantsPlayback && visible && !document.hidden) {
-        announce('Focus the comparison and press Space to play.');
-      }
+    if (!target.paused) return;
+    void target.play().catch(error => {
+      if (target !== (pending?.next || video) || !target.paused || target.error || !wantsPlayback || !visible || document.hidden) return;
+      if (error.name !== 'NotAllowedError') { play.hidden = false; return; }
+      if (!pending) { previewFrames(); return; }
+      pending.blocked = true;
+      // Avoid flashing a control over the poster while the first frame loads.
+      // Some data-saving modes also withhold that frame until a tap.
+      setTimeout(() => {
+        if (pending?.next === target && target.paused && visible && !document.hidden) play.hidden = false;
+      }, 1500);
     });
   }
   function release(item) {
@@ -106,7 +138,7 @@ function initComparison(figure) {
     const cue = Number(select.selectedOptions[0]?.dataset.exampleCue);
     next.muted = next.defaultMuted = true;
     next.loop = next.playsInline = true;
-    next.preload = 'none';
+    next.preload = 'auto';
     next.dataset.comparisonVideo = '';
     next.setAttribute('aria-hidden', 'true');
     next.tabIndex = -1;
@@ -130,6 +162,8 @@ function initComparison(figure) {
       figure.removeAttribute('aria-busy');
       select.value = current || 'shuffle';
       figure.dataset.comparisonRequested = select.value;
+      if (video) updatePlayback();
+      else play.hidden = false;
       announce(`Could not load ${label(id)}. ${current ? `${label(current)} is still shown.` : 'The poster is still shown.'}`);
     }
     function seeked() { waitingForSeek = false; ready(); }
@@ -154,6 +188,7 @@ function initComparison(figure) {
       const decodedContext = decoded.getContext('2d', { alpha: false });
       if (!decodedContext) { fail(); return; }
       try { decodedContext.drawImage(next, 0, 0); } catch { fail(); return; }
+      const blocked = pending.blocked;
       settled = true; detach(); pending = null; cancelFrame();
       const previous = video;
       video = next; frame = decoded; frameContext = decodedContext; current = id;
@@ -167,20 +202,30 @@ function initComparison(figure) {
       if (transitionNote) transitionNote.hidden = id !== 'transition';
       figure.removeAttribute('aria-busy'); announce('');
       next.addEventListener('playing', () => {
-        if (video === next) { cancelFrame(); nextFrame(); }
+        if (video === next) {
+          if (!pending) play.hidden = true;
+          cancelFrame(); nextFrame();
+        }
       });
-      next.addEventListener('pause', () => { if (video === next) cancelFrame(); });
+      next.addEventListener('pause', () => {
+        if (video !== next || !next.paused || previewTimer !== null) return;
+        cancelFrame();
+        if (!pending && visible && !document.hidden) play.hidden = false;
+      });
       next.addEventListener('seeked', () => { if (video === next) sample(); });
       next.addEventListener('error', () => {
         if (video === next) {
+          cancelFrame();
           next.pause();
           announce(`Could not play ${label(id)}. The last frame is still shown.`);
         }
       });
       if (previous) release(previous);
-      updatePlayback();
+      // Playback can already be running by the time the first seek finishes.
+      if (!next.paused) nextFrame();
+      else if (blocked) previewFrames();
     }
-    pending = { cancel };
+    pending = { next, cancel, blocked: false };
     next.addEventListener('loadeddata', ready);
     next.addEventListener('canplay', ready);
     next.addEventListener('seeked', seeked);
@@ -188,14 +233,19 @@ function initComparison(figure) {
     lastSource?.addEventListener('error', fail);
     timeout = setTimeout(fail, 20000);
     if (!candidate) { next.src = `/examples/effects/${id}-comparison.${clipExtension}`; stage.prepend(next); }
-    next.preload = 'auto';
-    next.load(); ready();
+    updatePlayback();
+    ready();
   }
   function positionFromPointer(event) {
     const bounds = stage.getBoundingClientRect();
     setPosition((event.clientX - bounds.left) / bounds.width * 100);
   }
   range.addEventListener('input', () => setPosition(Number(range.value)));
+  play.addEventListener('click', () => {
+    wantsPlayback = true;
+    if (pending || video) updatePlayback();
+    else load(select.value);
+  });
   range.addEventListener('pointerdown', event => {
     if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault(); pointer = event.pointerId;
@@ -203,14 +253,18 @@ function initComparison(figure) {
     positionFromPointer(event);
   });
   range.addEventListener('pointermove', event => { if (event.pointerId === pointer) positionFromPointer(event); });
-  range.addEventListener('pointerup', () => { pointer = null; });
+  range.addEventListener('pointerup', event => {
+    if (event.pointerId !== pointer) return;
+    pointer = null;
+    if (previewTimer !== null) { cancelFrame(); updatePlayback(); }
+  });
   range.addEventListener('pointercancel', () => { pointer = null; });
   range.addEventListener('lostpointercapture', () => { pointer = null; });
   range.addEventListener('keydown', event => {
     if (event.code !== 'Space') return;
     event.preventDefault();
     if (event.repeat) return;
-    wantsPlayback = video ? video.paused : !wantsPlayback;
+    wantsPlayback = !wantsPlayback;
     announce(''); updatePlayback();
   });
   select.addEventListener('change', () => {
@@ -221,7 +275,8 @@ function initComparison(figure) {
   motion.addEventListener('change', () => { wantsPlayback = !motion.matches; updatePlayback(); });
   if ('IntersectionObserver' in window) {
     new IntersectionObserver(entries => {
-      visible = entries[0].isIntersecting; updatePlayback();
+      const inView = entries[entries.length - 1].isIntersecting;
+      if (visible !== inView) { visible = inView; updatePlayback(); }
     }, { threshold: 0.01 }).observe(stage);
   }
   setPosition(Number(range.value));

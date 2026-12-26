@@ -57,7 +57,7 @@
         }
       }
     </script>
-    <link rel="stylesheet" href="/site.css" />
+    <link rel="stylesheet" href="/site.css?v=inline" />
   </head>
   <body class="document-page">
     <header class="site-header">
@@ -80,7 +80,7 @@
 
       <figure id="example" class="video-comparison" data-video-comparison>
         <div class="comparison-stage">
-          <video data-comparison-video muted loop playsinline preload="none" width="1280" height="360" aria-hidden="true" tabindex="-1">
+          <video data-comparison-video autoplay muted loop playsinline preload="auto" width="1280" height="360" aria-hidden="true" tabindex="-1">
             <source src="/examples/effects/shuffle-comparison.mp4" type='video/mp4; codecs="avc1.64001F"' />
             <source src="/examples/effects/shuffle-comparison.webm" type='video/webm; codecs="vp9"' />
           </video>
@@ -89,7 +89,10 @@
           <div class="comparison-divider" data-comparison-divider aria-hidden="true" hidden>
             <span class="comparison-grip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m8 8-4 4 4 4m8-8 4 4-4 4" /></svg></span>
           </div>
-          <input class="comparison-range" data-comparison-range type="range" min="0" max="100" value="50" aria-label="Original footage revealed" aria-valuetext="50% before, 50% after" aria-describedby="comparison-keyboard" aria-keyshortcuts="Space" hidden />
+          <input class="comparison-range" data-comparison-range type="range" min="0" max="100" value="50" aria-label="Original footage revealed" aria-valuetext="50% before, 50% after" aria-keyshortcuts="Space" hidden />
+          <button type="button" class="comparison-play" data-comparison-play aria-label="Play comparison" hidden>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5 2v16l13-8z" /></svg>
+          </button>
         </div>
         <figcaption>
           <div class="comparison-labels">
@@ -107,7 +110,6 @@
           </div>
           <p class="comparison-note">Full flower clip at 24 fps. The before view holds its last frame when an effect runs longer.<span data-comparison-transition-note hidden> I-frame removal cuts from the later half into the earlier half.</span></p>
           <p class="comparison-status" data-comparison-status role="status" aria-live="polite" aria-atomic="true"></p>
-          <span class="comparison-keyboard" id="comparison-keyboard">Use arrow keys to move the divider. Press Space to play or pause.</span>
         </figcaption>
       </figure>
 
@@ -151,6 +153,6 @@
     <footer>dmosh is open source under the <a href="https://github.com/cbassuarez/dmosh/blob/main/LICENSE">MIT license</a>.</footer>
     </main>
     <script type="module" src="/site.js"></script>
-    <script type="module" src="/comparison.js"></script>
+    <script type="module" src="/comparison.js?v=inline"></script>
   </body>
 </html>
