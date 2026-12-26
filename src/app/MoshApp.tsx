@@ -29,6 +29,7 @@ import { EmptyClipPanel, FilmGrid, MobileDock, MobileTopBar, RenderPanel, TakePa
 import { useMobileLayout, useUniformFit, type MobileTab } from './mobileLayout'
 import { effectValueText } from './effectControls'
 import { MoshSprite } from './sprite/MoshSprite'
+import { loadTransitionExample } from './transitionExample'
 
 type Status = 'idle' | 'choosing' | 'working' | 'saving' | 'done' | 'error'
 type View = 'preview' | 'b' | 'output' | 'kept' | 'compare'
@@ -215,13 +216,19 @@ export default function MoshApp() {
   const [tuneTall, setTuneTall] = useState(false)
   const [codecOpen, setCodecOpen] = useState(false)
   const [sampleBusy, setSampleBusy] = useState(false)
+  const [example, setExample] = useState<'idle' | 'loading' | 'ready' | 'failed'>(() =>
+    !isDesktop && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('example') === 'transition'
+      ? 'loading' : 'idle')
+  const sampleRequest = useRef<AbortController>()
   const accent = useMemo(randomAccent, [])
   const accentVars = { '--accent': accent.base, '--accent-soft': accent.soft } as React.CSSProperties
 
-  const [effect, setEffect] = useState<MoshEffect>('bloom')
+  // Set the guide recipe before fetching. Subsequent edits belong to the user
+  // even if a slow response arrives after they have changed a control.
+  const [effect, setEffect] = useState<MoshEffect>(example === 'loading' ? 'transition' : 'bloom')
   const [effectValues, setEffectValues] = useState(() => ({ ...DEFAULT_EFFECT_VALUES }))
   const intensity = toIntensity(effect, effectValues[effect]) ?? 0.7
-  const [compression, setCompression] = useState<number>(CODEC_COMPRESSION.default)
+  const [compression, setCompression] = useState<number>(example === 'loading' ? 6 : CODEC_COMPRESSION.default)
   const [motionBlackBackground, setMotionBlackBackground] = useState(false)
   const activeMotionBlackBackground = effect === 'motionExtraction' ? motionBlackBackground : undefined
   const [frameSelection, setFrameSelection] = useState<FrameInterval>()
@@ -234,7 +241,7 @@ export default function MoshApp() {
   const [comparisonEnabled, setComparisonEnabled] = useState(true)
   const [previewLifecycle, setPreviewLifecycle] = useState<PreviewLifecycle>()
   const [seed, setSeed] = useState(0x6d6f7368)
-  const [keepAudio, setKeepAudio] = useState(true)
+  const [keepAudio, setKeepAudio] = useState(example !== 'loading')
   const [dropI, setDropI] = useState(true)
   const [dropP, setDropP] = useState(false)
   const [repeat, setRepeat] = useState(4)
@@ -268,7 +275,8 @@ export default function MoshApp() {
   const [activateError, setActivateError] = useState<string | null>(null)
   const [desktopOpen, setDesktopOpen] = useState(false)
   const [startOpen, setStartOpen] = useState(() => {
-    if (isDesktop) return false
+    // The phone's empty clip panel already offers the sample and both guides.
+    if (isDesktop || mobile || example === 'loading') return false
     try {
       return localStorage.getItem(STARTED_KEY) !== '1'
     } catch {
@@ -290,6 +298,42 @@ export default function MoshApp() {
   useEffect(() => {
     void getLicenseStatus().then(setLicense)
   }, [])
+
+  useEffect(() => {
+    if (example !== 'loading') return
+    const request = new AbortController()
+    sampleRequest.current = request
+    const timeout = setTimeout(() => {
+      request.abort()
+      setExample('failed')
+    }, 30000)
+    void loadTransitionExample(request.signal).then(([a, b]) => {
+      if (request.signal.aborted) return
+      setClipA(a)
+      setClipB(b)
+      setMobileTab('tune')
+      setTuneTall(true)
+      setExample('ready')
+    }).catch(() => {
+      if (!request.signal.aborted) setExample('failed')
+    }).finally(() => clearTimeout(timeout))
+    return () => {
+      clearTimeout(timeout)
+      request.abort()
+    }
+  }, [example])
+
+  function chooseSource(slot: 'A' | 'B', file: File) {
+    if (updateInstallingNow() || activityRef.current.exporting) return
+    // Picking either input supersedes the pending sample pair immediately.
+    sampleRequest.current?.abort()
+    setExample('idle')
+    setSampleBusy(false)
+    if (slot === 'A') {
+      setClipA(file)
+      setMobileTab('effect')
+    } else setClipB(file)
+  }
 
   const def = useMemo(() => EFFECTS.find((e) => e.id === effect)!, [effect])
   const needsTwo = def.clips === 2
@@ -340,6 +384,7 @@ export default function MoshApp() {
     mounted.current = true
     return () => {
       mounted.current = false
+      sampleRequest.current?.abort()
       for (const url of takeUrls.current) URL.revokeObjectURL(url)
       takeUrls.current.clear()
     }
@@ -443,7 +488,7 @@ export default function MoshApp() {
   } else if (view === 'preview' && clipA && previewLifecycle?.status === 'error') readout = { message: 'Preview unavailable' }
   else if (showingExport) readout = { message: resultSaved ? (isDesktop ? 'Export saved' : 'Download started') : 'Export ready' }
   else if (canExport) readout = { message: isDesktop ? 'Ready to export' : 'Ready to download' }
-  const exportHint = existingTake ? undefined : !clipA ? 'load a clip to begin' : needsTwo && !clipB ? 'load clip B to begin' : undefined
+  const exportHint = existingTake || example === 'loading' || example === 'failed' ? undefined : !clipA ? 'load a clip to begin' : needsTwo && !clipB ? 'load clip B to begin' : undefined
 
   async function exportResult() {
     if (!canExport || activityRef.current.exporting || updateInstallingNow()) return
@@ -629,6 +674,13 @@ export default function MoshApp() {
       <TakePlayer key={resultUrl} url={resultUrl} label={view === 'kept' ? 'Kept take' : 'Exported take'} />
     ) : view === 'b' && urlB ? (
       <TakePlayer key={urlB} url={urlB} label="Clip B" startMuted />
+    ) : !clipA && example === 'loading' ? (
+      <p role="status" className="text-sm text-neutral-300">Loading transition clips…</p>
+    ) : !clipA && example === 'failed' ? (
+      <div className="px-4 text-center text-sm text-neutral-300">
+        <p role="alert">Couldn’t load the transition clips.</p>
+        <button type="button" onClick={() => setExample('loading')} className="min-h-11 underline underline-offset-4 hover:text-white">Retry example</button>
+      </div>
     ) : !clipA ? (
       <div className="text-center text-xs text-neutral-500">
         <MoshSprite />
@@ -722,25 +774,33 @@ export default function MoshApp() {
     </>
   )
 
-  // A newly loaded clip moves the phone panel to the effect films.
-  useEffect(() => { if (clipA) setMobileTab('effect') }, [clipA])
   const toolFit = useUniformFit<HTMLDivElement>(`${effect}${codecOpen}`)
   const canShareFiles = useMemo(() => {
     try { return typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File([''], 'take.mp4', { type: 'video/mp4' })] }) } catch { return false }
   }, [])
 
   async function loadSample() {
-    if (sampleBusy || activityRef.current.exporting) return
+    if (sampleBusy || example === 'loading' || activityRef.current.exporting) return
+    if (example === 'failed') {
+      setExample('loading')
+      return
+    }
+    const request = new AbortController()
+    sampleRequest.current = request
     setSampleBusy(true)
     try {
-      const response = await fetch('/examples/flower-source.mp4')
+      const response = await fetch('/examples/flower-source.mp4', { signal: request.signal })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const blob = await response.blob()
-      if (mounted.current) setClipA(new File([blob], 'flower-source.mp4', { type: 'video/mp4' }))
+      if (mounted.current && !request.signal.aborted) {
+        setExample('idle')
+        setClipA(new File([blob], 'flower-source.mp4', { type: 'video/mp4' }))
+        setMobileTab('effect')
+      }
     } catch {
-      if (mounted.current) setError('Could not load the sample clip. Check your connection and try again.')
+      if (mounted.current && !request.signal.aborted) setError('Could not load the sample clip. Check your connection and try again.')
     } finally {
-      if (mounted.current) setSampleBusy(false)
+      if (mounted.current && !request.signal.aborted) setSampleBusy(false)
     }
   }
 
@@ -763,11 +823,11 @@ export default function MoshApp() {
     const exportKey = <ExportKey compact disabled={!canExport || controlsDisabled} busy={exporting || (!existingTake && readingFrames)}
       desktop={false} light={exportLightRef} onActivate={exportResult} label={working ? 'Rendering…' : !existingTake && readingFrames ? 'Preparing clip…' : `${exportLabel} MP4`} />
     const clipPanel = !clipA
-      ? <EmptyClipPanel onSample={() => void loadSample()} sampleBusy={sampleBusy} onStart={() => setStartOpen(true)}
-          picker={<VideoPickButton inputRef={sourcePickerRef} disabled={controlsDisabled} onFile={file => { if (!updateInstallingNow() && !activityRef.current.exporting) setClipA(file) }} />} />
+      ? <EmptyClipPanel onSample={() => void loadSample()} sampleBusy={sampleBusy || example === 'loading'} links={{ about: '/about/', buy: '/buy/', transition: '/datamosh-transition/' }}
+          picker={<VideoPickButton inputRef={sourcePickerRef} disabled={controlsDisabled} onFile={file => chooseSource('A', file)} />} />
       : <div className="m-pad space-y-3">
-          <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.exporting) setClipA(file) }} onClear={() => setClipA(null)} disabled={controlsDisabled} />
-          {needsTwo && <DropRow file={clipB} label="B" onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.exporting) setClipB(file) }} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
+          <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={file => chooseSource('A', file)} onClear={() => setClipA(null)} disabled={controlsDisabled} />
+          {needsTwo && <DropRow file={clipB} label="B" onFile={file => chooseSource('B', file)} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
           {sizeWarning && <p className="flex items-center gap-1.5 text-[11px] text-amber-600"><AlertTriangle size={11} /> large file — phone browsers prefer under 40&nbsp;MB</p>}
           {sourceInfo && <p className="font-mono text-xs leading-relaxed text-neutral-500">{describeMedia(sourceInfo)}</p>}
           <div className="flex min-h-11 items-center justify-between">
@@ -777,8 +837,9 @@ export default function MoshApp() {
           <p className="font-mono text-[11px] text-neutral-500">MP4 · H.264{keepAudio ? ' · AAC if present' : ''}</p>
         </div>
     const tunePanel = <div className="m-tune">
-      <TuneHeader effect={effect} name={def.name} blurb={def.blurb} value={effectValues[effect]} blackBackground={motionBlackBackground} onChange={() => setMobileTab('effect')} />
-      {needsTwo && !clipB && <div className="mb-3"><DropRow file={clipB} label="B" onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.exporting) setClipB(file) }} onClear={() => setClipB(null)} disabled={controlsDisabled} /></div>}
+      <TuneHeader effect={effect} name={def.name} blurb={def.blurb} value={effectValues[effect]} blackBackground={motionBlackBackground}
+        transitionExample={example === 'ready' && needsTwo && !!clipB} onChange={() => setMobileTab('effect')} />
+      {needsTwo && !clipB && <div className="mb-3"><DropRow file={clipB} label="B" onFile={file => chooseSource('B', file)} onClear={() => setClipB(null)} disabled={controlsDisabled} /></div>}
       <div className="m-stack">
         <EffectControl effect={effect} value={effectValues[effect]} disabled={controlsDisabled} onChange={(value) => setEffectValues((current) => ({ ...current, [effect]: value }))} />
         {parameterExtras}
@@ -916,7 +977,8 @@ export default function MoshApp() {
       {!isDesktop && (
         <p className={`${clipA ? 'hidden md:block ' : ''}shrink-0 border-b border-neutral-200 bg-white px-4 py-2 text-base leading-snug text-neutral-500`}>
           dmosh is a free video datamosher. Create compressed-frame glitches, compare before and after, and export MP4 locally.{' '}
-          <a href="/about/#how-to-datamosh" className="underline underline-offset-2 hover:text-neutral-800">How to datamosh a video</a>.
+          <a href="/about/#how-to-datamosh" className="underline underline-offset-2 hover:text-neutral-800">How to datamosh a video</a> ·{' '}
+          <a href="/datamosh-transition/" className="underline underline-offset-2 hover:text-neutral-800">Datamosh transition</a>
         </p>
       )}
 
@@ -925,8 +987,8 @@ export default function MoshApp() {
         <aside ref={sidebarRef} className="editor-inspector min-h-0 overflow-y-auto border-neutral-200 bg-white">
           <Section title="Source">
             <div className="space-y-2">
-              <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.exporting) setClipA(file) }} onClear={() => setClipA(null)} disabled={controlsDisabled} />
-              {needsTwo && <DropRow file={clipB} label="B" onFile={(file) => { if (!updateInstallingNow() && !activityRef.current.exporting) setClipB(file) }} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
+              <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={file => chooseSource('A', file)} onClear={() => setClipA(null)} disabled={controlsDisabled} />
+              {needsTwo && <DropRow file={clipB} label="B" onFile={file => chooseSource('B', file)} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
             </div>
             {sizeWarning && (
               <p className="mt-2 flex items-center gap-1.5 text-[11px] text-amber-600">

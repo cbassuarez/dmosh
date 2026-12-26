@@ -83,6 +83,88 @@ async function downloadBrowser() {
 
 // These tests exercise the real app state and callbacks. They do not claim
 // codec acceptance: rendering and metadata parsing are controlled fixtures.
+describe('two-clip transition example', () => {
+  function video() {
+    return new Response(new Uint8Array([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109]))
+  }
+
+  beforeEach(() => {
+    window.history.replaceState({}, '', '/?example=transition&clipB=https://example.org/untrusted.mp4')
+    localStorage.removeItem('dmosh:started:v1')
+    vi.stubGlobal('fetch', vi.fn(async () => video()))
+  })
+  afterEach(() => { window.history.replaceState({}, '', '/') })
+
+  it('opens the two built-in clips directly and previews and exports the guide settings', async () => {
+    render(<MoshApp />)
+    await screen.findByTestId('effect-preview')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(localStorage.getItem('dmosh:started:v1')).toBeNull()
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+      '/datamosh-transition/clip-a.mp4', '/datamosh-transition/clip-b.mp4',
+    ])
+    expect(fetch).toHaveBeenCalledWith('/datamosh-transition/clip-a.mp4', expect.objectContaining({ mode: 'same-origin', redirect: 'error' }))
+    const recipe = { effect: 'transition', intensity: 0.7, dropI: true, dropP: false, compression: 6, trimToFrameRange: false }
+    const preview = mocks.preview.mock.lastCall?.[0]
+    expect(preview).toMatchObject({ ...recipe, active: true, enabled: true, clipA: { name: 'clip-a.mp4' }, clipB: { name: 'clip-b.mp4' } })
+    expect(preview.frameRange).toBeUndefined()
+    expect(mocks.process).not.toHaveBeenCalled()
+    await downloadBrowser()
+    expect(mocks.process.mock.calls[0][0]).toEqual([preview.clipA, preview.clipB])
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ ...recipe, keepAudio: false })
+  })
+
+  it('lands on Tune on a phone and lets the visitor change clip B', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      matches: q.includes('max-width: 767px'), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }))
+    render(<MoshApp />)
+    const removal = await screen.findByRole('slider', { name: 'Removal window' })
+    expect((removal as HTMLInputElement).value).toBe('70')
+    fireEvent.change(removal, { target: { value: '25' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Clip' }))
+    const replacement = new File(['new video'], 'new-b.mov', { type: 'video/quicktime' })
+    fireEvent.change(screen.getByLabelText('Browse clip B'), { target: { files: [replacement] } })
+    expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({ clipB: replacement, intensity: 0.25 })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([404, 200])('offers a retry without installing half a pair when clip B is missing (HTTP %s)', async status => {
+    vi.mocked(fetch).mockResolvedValueOnce(video()).mockResolvedValueOnce(new Response('<html>missing</html>', { status }))
+    render(<MoshApp />)
+    const retry = await screen.findByRole('button', { name: 'Retry example' })
+    expect(mocks.preview).not.toHaveBeenCalled()
+    fireEvent.click(retry)
+    await screen.findByTestId('effect-preview')
+    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each(['A', 'B'])('a personal clip %s wins even when the sample response arrives later', async slot => {
+    let resolve!: (response: Response) => void
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(done => { resolve = done }))
+    render(<MoshApp />)
+    const input = screen.getByLabelText(`Browse clip ${slot}`)
+    fireEvent.change(input, { target: { files: [new File(['mine'], 'own.mp4', { type: 'video/mp4' })] } })
+    expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true)
+    await act(async () => resolve(video()))
+    expect(screen.getByText('own.mp4')).toBeTruthy()
+    expect(screen.queryByText(/clip-[ab]\.mp4/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each(['desktop', 'unknown'])('leaves startup alone for %s', async mode => {
+    if (mode === 'desktop') Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true })
+    else window.history.replaceState({}, '', '/?example=other')
+    localStorage.setItem('dmosh:started:v1', '1')
+    await act(async () => { render(<MoshApp />) })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Browse video')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Keep audio' }).getAttribute('aria-pressed')).toBe('true')
+    expect(!!screen.queryByRole('link', { name: 'Datamosh transition' })).toBe(mode !== 'desktop')
+  })
+})
+
 describe('phone footage workflow state', () => {
   it.each(['web', 'desktop'])('shows processing progress and the appropriate desktop callout on %s', async (platform) => {
     if (platform === 'desktop') Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true })

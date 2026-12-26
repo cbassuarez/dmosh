@@ -54,7 +54,11 @@
 .m-heading-lg { font-size: 18px; }
 .m-body { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: #525252; }
 .m-note { margin: 0 0 8px; font-size: 12px; line-height: 1.45; color: #737373; }
-.m-note-space { margin-top: 12px; }
+.m-clip-links { margin-top: 12px; color: #595959; font-size: 12px; line-height: 1.5; }
+.m-clip-links a { color: #363636; text-decoration: underline; text-underline-offset: 3px; }
+.m-clip-links nav { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.m-clip-links nav a { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; }
+.m-clip-links a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .m-mono { margin: 4px 0 0; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; line-height: 1.4; color: #737373; }
 .m-blurb { margin: 3px 0 0; font-size: 12px; line-height: 1.4; color: #737373; }
 .m-error { margin: 8px 0 0; font-size: 12px; color: #b42318; }

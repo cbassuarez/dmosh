@@ -1,0 +1,90 @@
+.lesson { max-width: 51rem; }
+.lesson h1 { margin-bottom: 8px; }
+.lesson [hidden] { display: none; }
+.lesson figure { margin: 18px 0 22px; }
+.lesson button { font: inherit; color: inherit; background: none; cursor: pointer; border: 0; padding: 0; }
+.lesson button:focus-visible, .lesson input:focus-visible { outline: 2px solid #4781f1; outline-offset: 2px; }
+.player { background: #171717; color: white; }
+.player video:not([controls]) { cursor: pointer; }
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  font: 400 12px/1 'IBM Plex Mono', monospace;
+}
+.transport button { display: grid; place-items: center; width: 42px; min-height: 44px; }
+.transport button:hover { background: #333; }
+#play .pause, #play[data-playing] .play { display: none; }
+#play[data-playing] .pause { display: inline; }
+#time { min-width: 6ch; margin-left: 10px; }
+#captions { color: #aaa; text-decoration: underline; text-underline-offset: 4px; }
+#captions[aria-pressed="true"] { color: #fff; text-decoration-thickness: 2px; }
+.filmstrip {
+  position: relative;
+  flex: 1;
+  background: center / 100% 100% url(transition-strip.jpg);
+  height: 34px;
+}
+.player[data-original] .filmstrip { background-image: url(original-strip.jpg); }
+/* The cut is after 38 of the 120 retained frames. */
+.filmstrip::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 31.6667%;
+  border-left: 1px dashed white;
+  box-shadow: -1px 0 0 #0008;
+}
+#frame {
+  position: absolute;
+  inset: -5px -2px;
+  margin: 0;
+  width: calc(100% + 4px);
+  min-width: 0;
+  height: 44px;
+  appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+#frame::-webkit-slider-thumb { appearance: none; width: 4px; height: 42px; background: #fff; box-shadow: 0 0 0 1px #141414; }
+#frame::-moz-range-thumb { width: 4px; height: 42px; border: 0; border-radius: 0; background: #fff; box-shadow: 0 0 0 1px #141414; }
+.lesson figcaption, .compare, .compare [role="group"], .compare button { display: flex; align-items: center; }
+.lesson figcaption { flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.compare { gap: 12px; font: 400 13px/1.4 'IBM Plex Mono', monospace; }
+.compare button { justify-content: center; padding: 0 14px; min-height: 44px; gap: 7px; }
+.compare [aria-pressed] { border: 1px solid #cecece; }
+.compare [aria-pressed="true"] { color: #171717; background: #eee; border-color: #999; box-shadow: inset 0 -2px #171717; }
+.compare button:hover { color: #111; background: #eee; }
+.lesson .purchase-cta { gap: 16px; }
+#freeze { text-decoration: underline; text-underline-offset: 3px; }
+#freeze:hover { color: #b42c17; }
+#message:not(:empty) { flex-basis: 100%; }
+#message:empty { display: none; }
+.lesson h2 { border-top: 1px solid #dedede; padding-top: 24px; }
+.sources { display: grid; gap: 18px; grid-template-columns: repeat(2, 1fr); margin: 18px 0 24px; }
+.sources a { display: flex; align-items: center; gap: 16px; text-decoration: none; }
+.sources img { width: 40%; height: auto; }
+.sources span { font: 500 14px/1.5 'IBM Plex Mono', monospace; }
+.sources small { display: block; margin-top: 4px; font: 400 13px/1.5 'IBM Plex Sans', sans-serif; text-decoration: underline; text-underline-offset: 3px; }
+.lesson li { padding-left: 4px; margin-bottom: 12px; }
+.lesson li::marker { font-family: 'IBM Plex Mono', monospace; }
+.lesson .note { font-size: 14px; color: #626262; }
+@media (max-width: 640px) {
+  .lesson { padding: 20px 16px 32px; }
+  .lesson h1 { font-size: 22px; text-wrap: balance; }
+  .lesson .player { margin-inline: -16px; }
+  .compare { width: 100%; justify-content: space-between; gap: 4px; font-size: 12px; }
+  .compare button { padding-inline: 8px; gap: 4px; }
+  .lesson .purchase-cta { width: 100%; }
+  .sources a { display: block; }
+  .sources img { display: block; width: 100%; margin-bottom: 8px; }
+  .transport { gap: 2px; padding: 2px; }
+  .filmstrip { height: 28px; }
+  #frame { top: -8px; }
+  #time { margin-left: 8px; }
+}
+@media (max-width: 420px) {
+  .site-header { gap: 6px; padding-block: 8px; }
+  .site-description, .site-separator { display: none; }
+}

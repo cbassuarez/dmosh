@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>How to make a datamosh transition between two clips | dmosh</title>
+    <meta name="description" content="Watch a flower field twist into a blue spiral. Compare the clean cut with I-frame removal, then try both clips in the free dmosh video editor." />
+    <link rel="canonical" href="https://dmosh.com/datamosh-transition/" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/favicon-180.png" />
+    <meta property="og:type" content="video.other" />
+    <meta property="og:site_name" content="dmosh" />
+    <meta property="og:url" content="https://dmosh.com/datamosh-transition/" />
+    <meta property="og:title" content="How to make a datamosh transition between two clips" />
+    <meta property="og:description" content="See how the motion of a spiral pulls a flower field into a vortex. Try the same cut in your browser." />
+    <meta property="og:image" content="https://dmosh.com/datamosh-transition/poster.jpg" />
+    <meta property="og:image:alt" content="Yellow petals curling into a blue spiral during the datamosh transition" />
+    <meta property="og:video" content="https://dmosh.com/datamosh-transition/transition.mp4" />
+    <meta property="og:video:type" content="video/mp4" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" />
+    <link rel="stylesheet" href="/site.css" />
+    <link rel="stylesheet" href="lesson.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoObject",
+        "@id": "https://dmosh.com/datamosh-transition/#video",
+        "name": "How to make a datamosh transition between two clips",
+        "description": "Yellow flowers take on the motion of a blue spiral. This silent example shows I-frame removal across a cut in dmosh, with a 70% removal window and codec compression set to 6.",
+        "thumbnailUrl": "https://dmosh.com/datamosh-transition/poster.jpg",
+        "contentUrl": "https://dmosh.com/datamosh-transition/transition.mp4",
+        "uploadDate": "2026-12-26",
+        "duration": "PT5S",
+        "isAccessibleForFree": true,
+        "mainEntityOfPage": "https://dmosh.com/datamosh-transition/",
+        "isPartOf": { "@id": "https://dmosh.com/#website" }
+      }
+    </script>
+  </head>
+  <body class="document-page">
+    <header class="site-header">
+      <div class="site-identity">
+        <a class="site-brand" href="/">dmosh</a>
+        <span class="site-separator" aria-hidden="true"></span>
+        <span class="site-description">free online datamosher</span>
+      </div>
+      <nav class="site-nav" aria-label="dmosh links">
+        <a class="site-link" href="/">editor</a>
+        <a class="site-link" href="/about/">guide</a>
+        <a class="site-link" href="/buy/">desktop build</a>
+      </nav>
+    </header>
+    <main class="document lesson">
+      <h1>How to make a datamosh transition</h1>
+      <p>Watch the yellow flowers pick up the motion of the blue spiral at the cut.</p>
+
+      <figure aria-label="Compare two versions of the cut">
+        <div class="player">
+          <video id="result" controls playsinline loop muted preload="metadata" width="960" height="540" poster="poster.jpg" aria-label="Datamosh transition" aria-describedby="description">
+            <source src="transition.mp4" type='video/mp4; codecs="avc1.64001F"' />
+            <source src="transition.webm" type='video/webm; codecs="vp9"' />
+            <track kind="captions" label="English" srclang="en" src="transition.vtt" />
+            <a href="transition.mp4">Watch the transition</a>
+          </video>
+          <div class="transport" hidden>
+            <button type="button" id="play" aria-label="Play">
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path class="play" d="M5 3 17 10 5 17Z" /><path class="pause" d="M4 3H8V17H4ZM12 3H16V17H12Z" />
+              </svg>
+            </button>
+            <div class="filmstrip">
+              <input id="frame" type="range" min="0" max="119" value="0" step="1" aria-label="Video frame" />
+            </div>
+            <span id="time" aria-hidden="true">0.00 s</span>
+            <button type="button" id="captions" aria-label="Captions" aria-pressed="false">CC</button>
+          </div>
+        </div>
+        <figcaption>
+          <div class="compare" hidden>
+            <div role="group" aria-label="View the same frame">
+              <button type="button" id="clean" aria-pressed="false">Clean cut</button>
+              <button type="button" id="mosh" aria-pressed="true">Datamosh</button>
+            </div>
+            <button type="button" id="replay">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 2v5h5M2 7a6 6 0 1 1 1 5"/></svg>
+              Replay cut
+            </button>
+          </div>
+          <a class="purchase-cta" href="/?example=transition">Try this transition <span aria-hidden="true">→</span></a>
+          <span role="status" id="message"></span>
+        </figcaption>
+      </figure>
+
+      <p id="description">The shot changes at 1.58 seconds. Normally, a complete picture called an I-frame replaces the flowers with the spiral. Removing it lets the spiral’s motion twist the petals. At 4 seconds a new I-frame restores the blue spiral.</p>
+      <p class="compare-hint" hidden><button type="button" id="freeze">Pause at 3 seconds</button> and switch between <strong>Clean cut</strong> and <strong>Datamosh</strong> to compare the same frame.</p>
+      <h2>Make the cut yourself</h2>
+      <p><a href="/?example=transition">Open the example in dmosh</a> to start with both clips and the settings below. You can replace either clip with your own video. The editor runs on your device.</p>
+      <div class="sources">
+        <a href="clip-a.mp4" download="dmosh-flowers.mp4">
+          <img src="clip-a.jpg" alt="" width="288" height="162" loading="lazy" />
+          <span>A · Flowers<small>Download MP4 ↓</small></span>
+        </a>
+        <a href="clip-b.mp4" download="dmosh-spiral.mp4">
+          <img src="clip-b.jpg" alt="" width="288" height="162" loading="lazy" />
+          <span>B · Spiral<small>Download MP4 ↓</small></span>
+        </a>
+      </div>
+      <ol>
+        <li><strong>Choose I-frame removal.</strong> Put the image you want to carry over in A and the movement you want to borrow in B. Start B in motion so the effect begins right at the cut.</li>
+        <li><strong>Set the removal window to 70%.</strong> Under <strong>Strip frames</strong>, select only <strong>I-frames</strong>. This removes complete pictures in the first 70% of B and keeps the P-frames that carry its motion.</li>
+        <li><strong>Set codec compression to 6.</strong> Leave <strong>Keep audio</strong> off for this silent example. On a phone, use <strong>Tune</strong> for the effect and <strong>Clip</strong> for the sources and audio.</li>
+        <li><strong>Choose Download</strong> for the finished MP4. The editor previews at a lower resolution, so the exact shapes of the glitches can change in the download.</li>
+      </ol>
+      <p>Try a shorter melt by moving the removal window to <strong>Cut</strong>. That removes only the first I-frame of B. Moving the slider a little may look the same until the window reaches another I-frame.</p>
+      <p class="downloads"><a href="transition.mp4" download="dmosh-transition.mp4">Download the transition</a> · <a href="original.mp4" download="dmosh-clean-cut.mp4">Download the clean cut</a></p>
+      <p class="note">Both versions run for five seconds at 24 fps. The clean cut skips the same two frames as the transition so you can compare the motion frame by frame.</p>
+      <footer><a href="/about/">How to datamosh</a> · <a href="/buy/">Desktop app for larger clips</a></footer>
+    </main>
+    <script type="module" src="lesson.js"></script>
+  </body>
+</html>

@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FilmGrid, MobileDock } from './MobileEditor'
+import { EmptyClipPanel, FilmGrid, MobileDock } from './MobileEditor'
 
 let container: HTMLDivElement
 afterEach(() => { container?.remove() })
@@ -11,6 +11,17 @@ function render(node: React.ReactNode) {
   document.body.append(container)
   act(() => createRoot(container).render(node))
 }
+
+describe('EmptyClipPanel', () => {
+  it('renders the tutorial and desktop links without a menu tap, alongside the sample action', () => {
+    const onSample = vi.fn()
+    const links = { about: '/about/', buy: '/buy/', transition: '/datamosh-transition/' }
+    render(<EmptyClipPanel links={links} picker={null} onSample={onSample} sampleBusy={false} />)
+    expect([...container.querySelectorAll('a')].map(a => a.getAttribute('href')).sort()).toEqual(Object.values(links).sort())
+    act(() => container.querySelector('button')!.click())
+    expect(onSample).toHaveBeenCalledOnce()
+  })
+})
 
 describe('FilmGrid', () => {
   it('labels each film tile with its effect and setting, and picks on tap', () => {

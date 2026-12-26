@@ -46,8 +46,8 @@ export function FilmGrid({ effects, selected, disabled, blackBackground, onPick 
   </div>
 }
 
-export function TuneHeader({ effect, name, blurb, value, blackBackground, onChange }: {
-  effect: MoshEffect; name: string; blurb: string; value: number; blackBackground?: boolean; onChange: () => void
+export function TuneHeader({ effect, name, blurb, value, blackBackground, transitionExample, onChange }: {
+  effect: MoshEffect; name: string; blurb: string; value: number; blackBackground?: boolean; transitionExample?: boolean; onChange: () => void
 }) {
   const film = effectFilm(effect, value, blackBackground)
   return <>
@@ -57,8 +57,13 @@ export function TuneHeader({ effect, name, blurb, value, blackBackground, onChan
       <button type="button" onClick={onChange} className="m-text-button">change</button>
     </div>
     <div className="m-tune-film">
-      <Film src={film.src} />
-      <div><p className="m-mono">{film.caption}</p><p className="m-blurb">{blurb}</p></div>
+      {transitionExample ? <>
+        <img src="/datamosh-transition/poster.jpg" alt="" className="m-film" />
+        <div><p className="m-mono">Flowers → Spiral</p><p className="m-blurb">Try Cut for a shorter melt. Open Clip to replace either video.</p></div>
+      </> : <>
+        <Film src={film.src} />
+        <div><p className="m-mono">{film.caption}</p><p className="m-blurb">{blurb}</p></div>
+      </>}
     </div>
   </>
 }
@@ -134,14 +139,22 @@ export function TakePanel({ id, summary, saved, onDownload, onShare, onCompare, 
   </div>
 }
 
-export function EmptyClipPanel({ picker, onSample, sampleBusy, onStart }: { picker: ReactNode; onSample: () => void; sampleBusy: boolean; onStart: () => void }) {
+export function EmptyClipPanel({ picker, onSample, sampleBusy, links }: {
+  picker: ReactNode; onSample: () => void; sampleBusy: boolean
+  links: { about: string; transition: string; buy: string }
+}) {
   return <div className="m-pad">
-    <h2 className="m-heading m-heading-lg">Mosh a video</h2>
-    <p className="m-body">Pick a clip from your phone. It stays on your device: dmosh renders right here in the browser.</p>
+    <h2 className="m-heading m-heading-lg">Datamosh a video</h2>
+    <p className="m-body">Make a glitch effect in your browser for free. Your video stays on your device.</p>
     <div className="m-choose">{picker}</div>
     <button type="button" onClick={onSample} disabled={sampleBusy} className="m-outline-button m-full">{sampleBusy ? 'Loading sample…' : 'Try the sample clip'}</button>
-    <p className="m-mono m-note-space">Files over 40 MB can be slow in a phone browser.</p>
-    <button type="button" onClick={onStart} className="m-text-button">Getting started</button>
+    <div className="m-clip-links">
+      <p>Files over 40 MB can be slow on phones. Try the <a href={links.buy}>desktop app</a> for larger clips.</p>
+      <nav aria-label="Datamoshing tutorials">
+        <a href={links.about}>How to datamosh</a>
+        <a href={links.transition}>Two-clip transition</a>
+      </nav>
+    </div>
   </div>
 }
 
