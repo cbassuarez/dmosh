@@ -1,7 +1,8 @@
 # Empty-state mascot
 
-With no clip loaded, the preview well shows a small live character. On laptops it
-is **Lid**, a three-quarter laptop. On desktops it is **Flatline**, a front-on
+With no clip loaded, the preview well shows a small live character. Phones get
+**Pocket**, a tilted handset. Laptops get **Lid**, a three-quarter laptop.
+Desktops get **Flatline**, a front-on
 monitor. There is no loop or sprite sheet: `src/app/sprite` draws a rig on an
 84px canvas (168px backing) at 12 fps.
 
@@ -23,19 +24,19 @@ monitor. There is no loop or sprite sheet: `src/app/sprite` draws a rig on an
 - **Behaviour.** Critically damped springs use a closed-form step, which is stable
   at any frame rate. Seeded noise drives two out-of-step breathing rhythms,
   Poisson glances and blinks, and occasional blooms.
-  - **Attend:** both characters follow a moving cursor anywhere in the window.
-    Flatline also leans; Lid moves only its face.
+  - **Attend:** the characters follow a moving pointer anywhere in the window.
+    Pocket sways, Flatline leans and Lid moves only its face.
   - **Eager:** when a file is dragged in, the character looks at the Source drop
     zone with a stutter. If the drag leaves without a drop, the motion plays in
     reverse.
-  - **Poke:** a click triggers a shuffle.
+  - **Poke:** tapping or clicking the character triggers a shuffle.
   - **Sleep:** after 45 s idle, or 3 s after the window loses focus, it blooms
-    into sleep: Flatline closes its eyes and Lid closes its lid. Any input wakes
+    into sleep. Pocket tilts and dozes, Flatline closes its eyes and Lid closes its lid. Any input wakes
     it.
 - **Cost.** It pauses offscreen and in hidden tabs, and draws a single still
   frame under reduced motion. The accent follows the session's `--accent`.
 
-## Laptop or desktop
+## Choosing a character
 
 - **Desktop app.** The `form_factor` command asks the OS:
   - **Linux:** SMBIOS chassis type, then a system battery (scope ≠ Device, so mice
@@ -43,7 +44,10 @@ monitor. There is no loop or sprite sheet: `src/app/sprite` draws a rig on an
   - **macOS:** `pmset` lists an InternalBattery.
   - **Windows:** `GetSystemPowerStatus` battery flag.
   - **Unknown:** falls back to the web evidence below.
-- **Web.** There is no laptop API, so the browser weighs evidence:
+- **Phones.** The web editor recognizes touchscreen phones from browser hints
+  or a coarse pointer on a screen whose shorter edge is under 600 CSS pixels.
+  This check happens before battery and GPU detection.
+- **Other browsers.** There is no laptop API, so the browser weighs evidence:
   - **Battery (Chromium only):** any sign of a system battery is decisive and is
     remembered.
   - **GPU name:** a laptop-variant GPU is strong evidence; an integrated GPU leans
@@ -51,7 +55,7 @@ monitor. There is no loop or sprite sheet: `src/app/sprite` draws a rig on an
     every platform, including WebKitGTK on PCs, so off a Mac it counts as no
     evidence.
   - **Known web misses:** desktops with only an integrated GPU, and Mac minis.
-- **Override:** `localStorage['dmosh.sprite'] = 'lid' | 'flatline'`.
+- **Override:** `localStorage['dmosh.sprite'] = 'lid' | 'flatline' | 'phone'`.
 
 ## Verification (2026-12-04)
 

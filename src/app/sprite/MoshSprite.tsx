@@ -28,7 +28,7 @@ export function MoshSprite({ rig: forced }: { rig?: RigName }) {
     return () => engine.destroy()
   }, [rig])
   return (
-    <div className="dmosh-sprite" aria-hidden>
+    <div className="dmosh-sprite" data-rig={rig ?? undefined} aria-hidden>
       <canvas ref={ref} style={{ width: 84, height: 84, display: 'block', visibility: rig ? 'visible' : 'hidden' }} />
     </div>
   )

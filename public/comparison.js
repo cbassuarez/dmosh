@@ -12,7 +12,6 @@ function initComparison(figure) {
   const select = figure.querySelector('[data-comparison-effect]');
   const play = figure.querySelector('[data-comparison-play]');
   const status = figure.querySelector('[data-comparison-status]');
-  const transitionNote = figure.querySelector('[data-comparison-transition-note]');
   const poster = figure.querySelector('.comparison-stage img');
   const stage = figure.querySelector('.comparison-stage');
   if (!initialVideo || !canvas || !range || !divider || !select || !play || !status || !poster || !stage) return;
@@ -199,7 +198,6 @@ function initComparison(figure) {
       canvas.setAttribute('aria-label', `Flower footage before and after ${label(id)}`);
       figure.dataset.comparisonCurrent = id;
       select.value = id;
-      if (transitionNote) transitionNote.hidden = id !== 'transition';
       figure.removeAttribute('aria-busy'); announce('');
       next.addEventListener('playing', () => {
         if (video === next) {

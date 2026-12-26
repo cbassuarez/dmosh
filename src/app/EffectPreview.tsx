@@ -240,8 +240,7 @@ export default function EffectPreview({
     : active && preparingSource ? 'Preparing clip'
     : active && !job ? `Load clip B for preview.${completed ? ' Showing previous result.' : ''}`
     : !failure && !comparisonEnabled && !completed ? 'Waiting for preview' : ''
-  const note = comparisonEnabled && completed ? completed.comparisonNote
-    ?? (!completed.matchedReference ? 'Equal elapsed time. Original holds its last frame.' : '') : ''
+  const note = comparisonEnabled && completed?.comparisonNote
   return (
     <div className="effect-preview">
       <PreviewComparison pair={shown} pendingPair={pending} active={active} busy={busy} comparisonEnabled={comparisonEnabled}

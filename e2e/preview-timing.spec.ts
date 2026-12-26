@@ -132,13 +132,12 @@ test('the Original and the preview play in lockstep at normal speed', async ({ p
   expect(worstDrift).toBeLessThan(0.1)
 })
 
-test('frame-repeating effects explain their longer preview; reorderings do not', async ({ page }) => {
+test('the clock shows the actual duration without extra playback notes', async ({ page }) => {
   await open(page)
-  await settle(page, 'bloom', [])
-  await expect(page.getByRole('note')).toContainText('repeats frames')
-  await expect(page.getByRole('note')).toContainText('4.0× the source')
+  expect((await settle(page, 'bloom', [])).length).toBeCloseTo(FRAMES.bloom / FPS, 2)
+  await expect(page.getByRole('note')).toHaveCount(0)
   await page.locator('button[data-effect-demo=shuffle]').click()
-  await settle(page, 'shuffle', [])
+  expect((await settle(page, 'shuffle', [])).length).toBeCloseTo(FRAMES.shuffle / FPS, 2)
   await expect(page.getByRole('note')).toHaveCount(0)
 })
 

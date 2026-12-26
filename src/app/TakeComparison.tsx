@@ -80,7 +80,7 @@ export default function TakeComparison({ current, kept }: { current: Take; kept:
             title={sound ? 'Mute current take' : 'Hear current take'}>{sound ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>
         </PreviewTransport>
       </TransportSurface>
-      <p className="text-xs text-neutral-500" role={playbackError ? 'status' : undefined}>{playbackError ?? 'Same playback time. A shorter take holds its last frame. Sound follows the current take.'}</p>
+      {playbackError && <p className="text-xs text-neutral-500" role="status">{playbackError}</p>}
     </div>
   )
 }

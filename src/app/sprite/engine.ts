@@ -3,7 +3,7 @@
 // analytic motion (8px macroblock prediction), named after dmosh's own effects.
 import { RIGS, REST, SIZE, drawList, motionAt, paint, type Face, type Pose } from './rig'
 
-export type RigName = 'flatline' | 'lid'
+export type RigName = keyof typeof RIGS
 export type Effect = 'bloom' | 'stutter' | 'shuffle' | 'reverse'
 export type Mood = 'idle' | 'attend' | 'eager' | 'sleep'
 export interface Options {
@@ -179,13 +179,14 @@ export class MoshSprite {
     }
     // breathing: two incommensurate sines → never a fixed period
     const breath = Math.sin(t * 1.7) * 0.6 + Math.sin(t * 0.61 + 1.3) * 0.4
-    s.bob.target = this.mood === 'sleep' ? -0.03 + breath * 0.008 : breath * 0.012
     if (this.mood === 'sleep') {
+      s.bob.target = rig === 'phone' ? -0.122 + breath * 0.024 : -0.03 + breath * 0.008
       s.eyeOpen.target = 0.12; s.faceZ.target = -0.08; s.faceX.target = 0
-      s.lean.target = rig === 'flatline' ? 4 : 0
-      s.hinge.target = rig === 'lid' ? 58 : 0
+      s.lean.target = rig === 'flatline' ? 4 : rig === 'phone' ? -21 : 0
+      s.hinge.target = rig === 'lid' ? 58 : rig === 'phone' ? 19 : 0
       return
     }
+    s.bob.target = breath * (rig === 'phone' ? 0.065 : 0.012)
     s.hinge.target = rig === 'lid' ? -12 + (this.mood === 'eager' ? -6 : 0) : 0
     // glances (idle only): exponential inter-arrival, sometimes a big look + lean
     if (!gaze && t >= this.nextGlance) {
@@ -197,10 +198,10 @@ export class MoshSprite {
     }
     const [gx, gz] = gaze ?? this.glance
     // Lid's face travels further across its screen: it can't lean, so the look must read from the face alone at 84px
-    const range = rig === 'flatline' ? [0.32, 0.12] : [0.4, 0.2]
+    const range = rig === 'phone' ? [0.133, 0.228] : rig === 'flatline' ? [0.32, 0.12] : [0.4, 0.2]
     s.faceX.target = gx * range[0]
     s.faceZ.target = -gz * range[1]
-    s.lean.target = rig === 'flatline' ? gx * 5 : 0 // +lean tips the top toward +x: lean into the look
+    s.lean.target = rig === 'phone' ? gx * 8 + 2.75 * Math.sin(t * 1.25) : rig === 'flatline' ? gx * 5 : 0 // +lean tips the top toward +x: lean into the look
     // blinks: Poisson, 15% doubles
     if (t >= this.nextBlink) {
       this.blinkUntil = t + 0.1
@@ -285,7 +286,13 @@ export class MoshSprite {
   setPrevPose(p: Pose) { this.prevFaces = new Map(drawList(RIGS[this.o.rig], p, this.accent()).map((f) => [f.name, f])) }
   pixelMotion(p: Pose, x: number, y: number) { return motionAt(drawList(RIGS[this.o.rig], p, this.accent()), this.prevFaces, x, y) }
 
-  private accent() { return this.o.accent?.() ?? (getComputedStyle(this.canvas).getPropertyValue('--accent').trim() || '#bc2958') }
+  private accent() {
+    const color = this.o.accent?.() ?? (getComputedStyle(this.canvas).getPropertyValue('--accent').trim() || '#bc2958')
+    if (this.o.rig !== 'phone') return color
+    // The editor uses HSL. Canvas normalizes opaque sRGB to hex for the case shading.
+    this.ctx.fillStyle = color
+    return this.ctx.fillStyle
+  }
 
   private render(first: boolean) {
     const faces = drawList(RIGS[this.o.rig], this.pose(), this.accent())

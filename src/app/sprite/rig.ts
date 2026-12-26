@@ -117,7 +117,8 @@ export function project(cam: Camera, P: Vec3): [number, number] {
 
 // ------------------------------------------------------------------ rigs
 export interface Pose { lean: number; bob: number; faceX: number; faceZ: number; faceSZ: number; eyeOpen: number; eyeWide: number; hinge: number }
-export const REST: Record<'flatline' | 'lid', Pose> = {
+export const REST: Record<keyof typeof RIGS, Pose> = {
+  phone: { lean: 0, bob: 0, faceX: 0, faceZ: 0, faceSZ: 1, eyeOpen: 1, eyeWide: 1, hinge: 0 },
   flatline: { lean: 0, bob: 0, faceX: 0, faceZ: 0, faceSZ: 1, eyeOpen: 1, eyeWide: 1, hinge: 0 },
   lid: { lean: 0, bob: 0, faceX: 0, faceZ: 0, faceSZ: 1, eyeOpen: 1, eyeWide: 1, hinge: -12 },
 }
@@ -171,7 +172,54 @@ const lid: Rig = {
     ]
   },
 }
-export const RIGS = { flatline, lid }
+
+// Pocket uses the same camera model and articulated face as the other two rigs.
+const phoneCam = camera(-20, 9, 2.53, [0, 0, 0])
+const phone: Rig = {
+  cam: phoneCam,
+  faces(p, accent) {
+    const flick = Math.min(1, Math.max(0, (p.eyeWide - 1) * 4))
+    const body = trs([0.002 * p.lean, 0, p.bob], [
+      rad(3 - p.hinge - 10 * p.faceZ), rad(8 + p.lean + 12 * p.bob), rad(8 + p.faceX * 24),
+    ])
+    const face = mul(body, trs([p.faceX, -0.157, 0.062 + p.faceZ + 0.14 * p.bob]))
+    const rgb = parseInt(accent.slice(1), 16)
+    const tint = (v: number) => {
+      const tone = (c: number) => Math.round(v > 0 ? c + v * (255 - c) : c * (1 + v))
+      return 'rgb(' + [tone(rgb >> 16), tone((rgb >> 8) & 255), tone(rgb & 255)].join(',') + ')'
+    }
+    // Parallel slices with different corner radii form the rounded case.
+    const layer = (name: string, width: number, height: number, depth: number, x: number, z: number, fill: string, radius: number, m = body) =>
+      facesOf({ name, size: [width, radius * 2 + 0.001, height], loc: [x, -depth, z], fill, bevel: radius, only: ['1-'] }, m, phoneCam, accent)
+    const key = (name: string, z: number) => [
+      ...layer(name + 'base', 0.081, 0.19, 0, -0.557, z, tint(-0.53), 0.022),
+      ...layer(name, 0.045, 0.17, -0.01, -0.58, z + 0.008, tint(0.28), 0.021),
+    ]
+    const eye = (x: number, name: string) => layer(name, 0.129 * p.eyeWide, 0.227 * p.eyeOpen * p.eyeWide,
+      0.014, x, 0.048, '#f3f3f1', Math.min(0.039, 0.107 * p.eyeOpen), face)
+    const smile = (side: number) => layer('smile' + side, 0.148, 0.046, 0, 0, 0, '#b6b6bf', 0.02,
+      mul(face, trs([side * 0.061, 0.001, -0.17 + 0.008 * flick], [0, rad(-side * (6 + 11 * flick)), 0])))
+    return [
+      ...layer('case-back', 1.11, 1.9, -0.108, 0, 0, tint(-0.6), 0.191),
+      ...layer('case-wall', 1.12, 1.91, -0.061, 0, 0, tint(-0.48), 0.19),
+      ...layer('case-flank', 1.12, 1.91, -0.013, 0, 0, tint(-0.44), 0.19),
+      ...layer('case-lip', 1.12, 1.91, 0.061, 0, 0, tint(-0.29), 0.19),
+      ...key('louder', 0.325), ...key('quieter', 0.081),
+      ...layer('power', 0.084, 0.299, 0.012, 0.547, 0.18, tint(-0.28), 0.027),
+      ...layer('rim', 1.119, 1.907, 0.091, 0, 0.006, tint(0.31), 0.19),
+      ...layer('case', 1.113, 1.895, 0.099, 0, -0.001, 'accent', 0.186),
+      ...layer('edge', 0.969, 1.753, 0.102, 0, -0.003, tint(-0.25), 0.134),
+      ...layer('screen', 0.946, 1.73, 0.108, 0, -0.002, '#101014', 0.128),
+      ...layer('speaker', 0.226, 0.039, 0.11, -0.008, 0.753, '#60616b', 0.019),
+      ...layer('lens', 0.053, 0.053, 0.11, 0.17, 0.751, '#404149', 0.026),
+      ...layer('lens-glint', 0.019, 0.018, 0.111, 0.179, 0.76, '#9798a1', 0.009),
+      ...layer('home', 0.34, 0.035, 0.114, 0, -0.754, tint(-0.08), 0.016),
+      ...eye(-0.175, 'eyeL'), ...eye(0.175, 'eyeR'),
+      ...smile(-1), ...smile(1),
+    ]
+  },
+}
+export const RIGS = { flatline, lid, phone }
 
 /** Faces sorted far→near (painter's order). Names are stable across poses. */
 export function drawList(rig: Rig, p: Pose, accent: string): Face[] {

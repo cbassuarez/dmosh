@@ -67,9 +67,6 @@ const COMPRESSION_TICKS = Array.from({ length: CODEC_COMPRESSION.max - CODEC_COM
   return { value, label: String(value) }
 })
 const RANDOMIZED: ReadonlySet<MoshEffect> = new Set<MoshEffect>(['shuffle'])
-// These add pictures, so their preview (and its frame-matched Original) is
-// intentionally longer than the source section.
-const FRAME_REPEATING: ReadonlySet<MoshEffect> = new Set<MoshEffect>(['bloom', 'bloomBurst', 'stutter'])
 const SOFT_SIZE_WARN = 40 * 1024 * 1024
 const GITHUB_URL = 'https://github.com/cbassuarez/dmosh'
 const RELEASE_URL = `${GITHUB_URL}/releases/latest`
@@ -438,16 +435,6 @@ export default function MoshApp() {
     setView('preview')
   }
 
-  const [previewLength, setPreviewLength] = useState<number | null>(null)
-  const sourceLength = frameTimeline && frameCount
-    ? trimToFrameRange
-      ? (frameTimeline.timestamps[frameRange.out] ?? frameTimeline.endTime) - frameTimeline.timestamps[frameRange.in]
-      : frameTimeline.endTime
-    : undefined
-  const lengthRatio = previewLength && sourceLength ? previewLength / sourceLength : 1
-  const lengthNote = view === 'preview' && FRAME_REPEATING.has(effect) && lengthRatio > 1.05 && previewLength && sourceLength
-    ? `${EFFECTS.find((item) => item.id === effect)?.name} repeats frames, so this preview runs ${lengthRatio.toFixed(1)}× the source (${formatTime(previewLength)} vs ${formatTime(sourceLength)}). The Original is held frame-for-frame to match. That's normal.`
-    : null
   const sectionControl = !needsTwo && frameTimeline && (
     <ClipSection docked={dockSection} timeline={frameTimeline} value={frameRange} disabled={controlsDisabled}
       trim={trimToFrameRange} onChange={changeSection} onTrimChange={checked => { setTrimSection(checked); setView('preview') }} />
@@ -665,7 +652,6 @@ export default function MoshApp() {
         aspectRatio={previewRatio}
         seekTime={previewSeek} active={view === 'preview'}
         comparisonEnabled={comparisonEnabled} preparingSource={readingFrames} onLifecycleChange={setPreviewLifecycle}
-        onPreviewLength={setPreviewLength}
         enabled={!controlsDisabled && !maskOpen && !readingFrames} />
     </div>}
     {view === 'compare' && currentTake && keptTake && currentTake.id !== keptTake.id ? (
@@ -719,9 +705,6 @@ export default function MoshApp() {
     </div>
 
     <div className="flex flex-wrap items-center gap-2">
-      {lengthNote && (
-        <span role="note" className="text-[11px] text-neutral-400">{lengthNote}</span>
-      )}
       {!isDesktop && readout?.busy && (
         <span className="text-[11px] text-neutral-400">
           Want native speeds?{' '}
@@ -862,7 +845,6 @@ export default function MoshApp() {
           valueText={String(compression)} ariaValueText={`${compression}. 4 keeps more detail. 9 makes coarser blocks.`}
           description="Higher values make coarser blocks before the effect." disabled={controlsDisabled} onChange={setCompression} />
       </div>}
-      {lengthNote && <p className="m-note mt-3">{lengthNote}</p>}
       {!needsTwo && mask && <div className="mt-3 flex min-h-11 items-center gap-4">
         <button type="button" disabled={controlsDisabled} onClick={() => setMaskOpen(true)} className="m-text-button">Edit effect area</button>
         <CheckBoxRow checked={Boolean(mask.invert)} disabled={controlsDisabled || !maskEnabled} onClick={() => {

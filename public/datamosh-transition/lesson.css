@@ -69,7 +69,6 @@
 .sources small { display: block; margin-top: 4px; font: 400 13px/1.5 'IBM Plex Sans', sans-serif; text-decoration: underline; text-underline-offset: 3px; }
 .lesson li { padding-left: 4px; margin-bottom: 12px; }
 .lesson li::marker { font-family: 'IBM Plex Mono', monospace; }
-.lesson .note { font-size: 14px; color: #626262; }
 @media (max-width: 640px) {
   .lesson { padding: 20px 16px 32px; }
   .lesson h1 { font-size: 22px; text-wrap: balance; }

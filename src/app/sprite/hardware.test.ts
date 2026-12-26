@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { batteryEvidence, decide } from './hardware'
+import { batteryEvidence, decide, isPhone } from './hardware'
 
 // [renderer string, true form factor]. Two strings were captured on a hybrid Intel + RTX 5060 Max-Q laptop:
 // Chrome's real GPU string and WebKitGTK's masked one (the desktop app's Linux webview).
@@ -26,6 +26,26 @@ const desktops = [
 ]
 
 describe('mascot hardware choice', () => {
+  it('keeps Pocket on phones across rotation, even with a remembered battery', () => {
+    for (const userAgent of ['iPhone', 'Android 14 Mobile', 'generic touch browser']) {
+      const nav = { userAgent, maxTouchPoints: 5 }
+      expect(isPhone(nav, { width: 390, height: 844 }, true)).toBe(true)
+      expect(isPhone(nav, { width: 844, height: 390 }, true)).toBe(true)
+    }
+    expect(decide({ phone: true, sticky: true }).rig).toBe('phone')
+    expect(decide({ override: 'flatline', phone: true }).rig).toBe('flatline')
+    expect(decide({ native: 'laptop', phone: true }).rig).toBe('lid')
+    expect(isPhone({ userAgent: 'iPhone', maxTouchPoints: 0 }, { width: 390, height: 844 }, true)).toBe(true)
+  })
+
+  it('leaves tablets and desktop browsers on their existing rigs', () => {
+    const tablet = { width: 768, height: 1024 }
+    for (const userAgent of ['iPad Mobile', 'Macintosh', 'Android 14']) {
+      expect(isPhone({ userAgent, maxTouchPoints: 5 }, tablet, true)).toBe(false)
+    }
+    expect(isPhone({ userAgent: 'desktop', maxTouchPoints: 0 }, { width: 390, height: 844 }, false)).toBe(false)
+  })
+
   it.each(laptops)('laptop GPU → Lid: %s', (gpu) => expect(decide({ gpu }).rig).toBe('lid'))
   it.each(desktops)('desktop GPU → Flatline: %s', (gpu) => expect(decide({ gpu }).rig).toBe('flatline'))
 

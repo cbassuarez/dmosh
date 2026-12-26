@@ -1,4 +1,4 @@
-// Pick the mascot for the machine: Lid on laptops, Flatline on desktops.
+// Pick the mascot for the machine: Pocket on phones, Lid on laptops, Flatline on desktops.
 //
 // Desktop app: ask the OS (src-tauri/src/form_factor.rs) — chassis type / internal battery.
 // Web: there is no "is this a laptop" API, so weigh evidence, strongest first:
@@ -9,7 +9,7 @@
 //      strong; an integrated GPU leans laptop (Intel-iGPU desktops, Mac minis exist);
 //      a desktop discrete GPU leans desktop.
 //   3. Touch on a desktop-class OS leans laptop (convertibles).
-// An explicit override always wins: localStorage['dmosh.sprite'] = 'lid' | 'flatline'.
+// An explicit override always wins: localStorage['dmosh.sprite'] = 'lid' | 'flatline' | 'phone'.
 import type { RigName } from './engine'
 
 export interface RigChoice { rig: RigName; reason: string; evidence: string[] }
@@ -42,10 +42,22 @@ export function batteryEvidence(b: BatteryLike | null): boolean | null {
   return null
 }
 
-export function decide(e: { override?: string | null; sticky?: boolean; battery?: boolean | null; gpu?: string | null; touch?: boolean; native?: FormFactor; isMac?: boolean }): RigChoice {
+// The screen's short edge is stable across rotation and split-screen resizing.
+// A narrow browser window by itself doesn't make a laptop a phone.
+export function isPhone(nav: Pick<Navigator, 'maxTouchPoints' | 'userAgent'> & { userAgentData?: { mobile: boolean } },
+  size: Pick<Screen, 'width' | 'height'>, coarse: boolean): boolean {
+  // Some WebKit views report zero touch points even with a coarse pointer.
+  if ((!coarse && !nav.maxTouchPoints) || /iPad|Tablet/i.test(nav.userAgent)) return false
+  if (/iPhone|iPod|Android.+Mobile/i.test(nav.userAgent) || nav.userAgentData?.mobile) return true
+  const shortEdge = Math.min(size.width, size.height)
+  return coarse && shortEdge > 0 && shortEdge < 600
+}
+
+export function decide(e: { override?: string | null; phone?: boolean; sticky?: boolean; battery?: boolean | null; gpu?: string | null; touch?: boolean; native?: FormFactor; isMac?: boolean }): RigChoice {
   const ev: string[] = []
-  if (e.override === 'lid' || e.override === 'flatline') return { rig: e.override, reason: 'override', evidence: ['override'] }
+  if (e.override === 'lid' || e.override === 'flatline' || e.override === 'phone') return { rig: e.override, reason: 'override', evidence: ['override'] }
   if (e.native === 'laptop' || e.native === 'desktop') return { rig: e.native === 'laptop' ? 'lid' : 'flatline', reason: `OS reports ${e.native}`, evidence: [`native:${e.native}`] }
+  if (e.phone) return { rig: 'phone', reason: 'phone browser', evidence: ['phone'] }
   if (e.sticky) return { rig: 'lid', reason: 'battery seen before', evidence: ['sticky battery'] }
   if (e.battery) return { rig: 'lid', reason: 'system battery', evidence: ['battery'] }
   let score = 0
@@ -74,6 +86,9 @@ const store = {
 /** Resolves once; never swaps the character mid-session. Late battery evidence is saved for next time. */
 export async function chooseRig(native?: () => Promise<FormFactor>): Promise<RigChoice> {
   const override = store.get('dmosh.sprite')
+  if (!native && isPhone(navigator, window.screen, !!window.matchMedia?.('(pointer: coarse)').matches)) {
+    return decide({ override, phone: true })
+  }
   let nat: FormFactor | undefined
   if (!override && native) { try { nat = await native() } catch { nat = undefined } }
   const sticky = store.get('dmosh.sprite.battery') === '1'
