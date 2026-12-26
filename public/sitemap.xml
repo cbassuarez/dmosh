@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
   <url>
     <loc>https://dmosh.com/</loc>
     <lastmod>2026-12-26</lastmod>
@@ -11,6 +12,14 @@
   <url>
     <loc>https://dmosh.com/datamosh-transition/</loc>
     <lastmod>2026-12-26</lastmod>
+    <video:video>
+      <video:thumbnail_loc>https://dmosh.com/datamosh-transition/poster.jpg</video:thumbnail_loc>
+      <video:title>How to make a datamosh transition between two clips</video:title>
+      <video:description>Yellow flowers take on the motion of a blue spiral. This silent example shows I-frame removal across a cut in dmosh, with a 70% removal window and codec compression set to 6.</video:description>
+      <video:content_loc>https://dmosh.com/datamosh-transition/transition.mp4</video:content_loc>
+      <video:duration>5</video:duration>
+      <video:publication_date>2026-12-26T14:20:47Z</video:publication_date>
+    </video:video>
   </url>
   <url>
     <loc>https://dmosh.com/buy/</loc>
