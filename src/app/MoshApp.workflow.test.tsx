@@ -111,7 +111,7 @@ describe('two-clip transition example', () => {
     expect(mocks.process).not.toHaveBeenCalled()
     await downloadBrowser()
     expect(mocks.process.mock.calls[0][0]).toEqual([preview.clipA, preview.clipB])
-    expect(mocks.process.mock.calls[0][1]).toMatchObject({ ...recipe, keepAudio: false })
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ ...recipe, keepAudio: false, comparison: false })
   })
 
   it('lands on Tune on a phone and lets the visitor change clip B', async () => {
@@ -211,6 +211,7 @@ describe('phone footage workflow state', () => {
     })
     fireEvent.click(exportButton)
     await waitFor(() => expect(activity.textContent).toBe('Rendering export · encoding'))
+    expect(mocks.process.mock.lastCall?.[1].comparison).toBe(platform === 'desktop')
     if (platform === 'web') {
       expect(desktopLink()?.getAttribute('href')).toBe('https://github.com/cbassuarez/dmosh/releases/latest')
       expect(desktopLink()?.getAttribute('target')).toBe('_blank')
@@ -290,7 +291,7 @@ describe('phone footage workflow state', () => {
     const second = await downloadBrowser()
     expect(second.url).not.toBe(first.url)
     expect(second.filename).toBe('dmosh-shuffle-take-2.mp4')
-    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'bloom', intensity: 2 / 3, compression: 8 })
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'bloom', intensity: 2 / 3, compression: 8, comparison: false })
     expect(mocks.process.mock.calls[1][1]).toMatchObject({ effect: 'shuffle', intensity: 2 / 7, compression: 8 })
     expect(Object.isFrozen(mocks.process.mock.calls[0][1])).toBe(true)
 

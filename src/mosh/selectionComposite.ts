@@ -37,7 +37,7 @@ export function outputGate(origins: number[], interval?: FrameInterval): string 
 }
 
 export interface CompositeInputs {
-  reference: Blob
+  reference?: Blob
   frameCount: number
   inputArgs: string[]
   filter: string | undefined
@@ -48,6 +48,7 @@ interface SelectionCompositeOptions {
   mask?: EffectMask
   interval?: FrameInterval
   decodePrefix: number
+  wantComparison: boolean
   preview?: boolean
   previewStartTime?: number
   timing?: (origins: number[]) => ReturnType<typeof sectionTiming>
@@ -72,12 +73,14 @@ export async function prepareSelectionComposite(
   })
   const timing = options.timing?.(origins)
   validateMask(mask, input.length)
-  // The entire unmasked picture already consists of effect pixels. A preview
-  // on the unchanged input clock can also play the prepared SDR proxy directly.
-  const allEffectPreview = options.previewStartTime !== undefined && !mask && !decodePrefix
-    && interval?.in === 0 && interval.out === input.length && !interval.invert
-  if (allEffectPreview && options.previewStartTime === 0 && output.length === input.length && origins.every((origin, i) => origin === i)) {
-    return { reference: prepared, frameCount: output.length, inputArgs: [], filter: undefined, timing }
+  // Whole-frame effects already contain every output pixel. Keep their original
+  // frame mapping for VFR and audio, but avoid building a clean AVI and white mask.
+  const wholeFrame = !mask && !decodePrefix
+    && (!interval || (interval.in === 0 && interval.out === input.length && !interval.invert))
+  const direct = { frameCount: output.length, inputArgs: [], filter: undefined, timing }
+  if (wholeFrame && !options.wantComparison) return direct
+  if (wholeFrame && options.previewStartTime === 0 && output.length === input.length && origins.every((origin, i) => origin === i)) {
+    return { ...direct, reference: prepared }
   }
   const cleanFilter = [fitVideoFilter(maxDimension), ...(timing ? [FRAME_ORDINAL_FILTER] : [])].join(',')
   // The clean source is identical for every effect; only its mapping differs.
@@ -97,9 +100,14 @@ export async function prepareSelectionComposite(
   const [cleanRate, cleanScale] = cleanLayout.rate.split('/').map(Number)
   if (clean.chunks.length !== input.length || cleanLayout.width !== layout.width || cleanLayout.height !== layout.height || rate * cleanScale !== cleanRate * scale) throw new Error('Clean and effect frames do not share the same input timeline.')
   await ff.writeFile('clean-mapped.avi', writeAvi(clean.head, origins.map(index => cleanChunks[index])))
-  await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', x264Preset(options.preview), '-crf', '20', '-pix_fmt', 'yuv420p', ...sectionVideoArgs(timing), '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
-  const reference = new Blob([(await ff.readFile('clean-reference.mp4') as Uint8Array).slice()], { type: 'video/mp4' })
-  if (allEffectPreview || (!mask && !interval)) return { reference, frameCount: output.length, inputArgs: [], filter: undefined, timing }
+  // A mask or section needs the clean pixels for the merge, but only the
+  // comparison viewer needs a second encoded MP4.
+  let reference: Blob | undefined
+  if (options.wantComparison) {
+    await execChecked(ff, [...(color ? BT709_ARGS : []), '-i', 'clean-mapped.avi', '-c:v', 'libx264', '-preset', x264Preset(options.preview), '-crf', '20', '-pix_fmt', 'yuv420p', ...sectionVideoArgs(timing), '-an', ...(color ? BT709_ARGS : []), '-movflags', '+faststart', 'clean-reference.mp4'])
+    reference = new Blob([(await ff.readFile('clean-reference.mp4') as Uint8Array).slice()], { type: 'video/mp4' })
+  }
+  if (wholeFrame) return { ...direct, reference }
 
   let maskArgs: string[]
   if (mask?.kind === 'subject') {

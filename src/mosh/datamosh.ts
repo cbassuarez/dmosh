@@ -284,6 +284,7 @@ export async function datamosh(
   const maxDim = options.maxDimension ?? DEFAULTS.maxDimension
   const seed = options.seed ?? DEFAULTS.seed
   const keepAudio = options.keepAudio ?? false
+  const wantComparison = Boolean(options.preview || options.comparison)
   const targets: DropTargets = { i: options.dropI ?? true, p: options.dropP ?? false }
   const gop = GOP[options.effect]
   const qscale = qscaleFor(intensity, options.compression)
@@ -317,11 +318,10 @@ export async function datamosh(
     const output = transition(a.chunks, b.chunks, targets, intensity)
     const moshed = writeAvi(a.head, output)
     const color = preparedA.color === 'bt709' && preparedB.color === 'bt709' ? 'bt709' as const : null
-    const wantComparison = Boolean(options.preview || options.comparison)
     const clockA = wantComparison ? aviVideoLayout(a.head).rate.split('/').map(Number) : [1, 1]
     const clockB = wantComparison ? aviVideoLayout(b.head).rate.split('/').map(Number) : [1, 1]
     const sameClock = clockA[0] * clockB[1] === clockB[0] * clockA[1]
-    const reference = (options.preview || options.comparison) && sameClock ? await prepareTransitionReference(ff, [
+    const reference = wantComparison && sameClock ? await prepareTransitionReference(ff, [
       { file: preparedA.file, chunks: a.chunks }, { file: preparedB.file, chunks: b.chunks },
     ], output, nf, color, options.preview) : undefined
 
@@ -336,7 +336,7 @@ export async function datamosh(
     )
     if (keepAudio) blob = await restoreSourceAudio(ff, blob, inputs[0], preparedA.hasAudio)
     onProgress?.(1, 'Done')
-    return reference ? attachRenderReference(blob, reference) : !sameClock && (options.preview || options.comparison)
+    return reference ? attachRenderReference(blob, reference) : !sameClock && wantComparison
       ? attachComparisonNote(blob, 'Original comparison unavailable for clips with different frame clocks. Preview timing is unchanged.') : blob
   }
 
@@ -376,9 +376,9 @@ export async function datamosh(
   // prefix before compositing or writing the final file.
   const decodePrefix = runs?.[0].start ?? 0
   const moshed = writeAvi(head, [...chunks.slice(0, decodePrefix), ...output])
-  const composite = options.mask || interval || options.preview || options.comparison
+  const composite = options.mask || interval || wantComparison
     ? await prepareSelectionComposite(ff, prepared.file, chunks, output, head, maxDim, prepared.color, {
-      mask: options.mask, interval, decodePrefix, preview: options.preview,
+      mask: options.mask, interval, decodePrefix, preview: options.preview, wantComparison,
       previewStartTime: options.preview && timeline ? timeline.startTime ?? 0 : undefined,
       timing: timeline && runs ? origins => sectionTiming(timeline, origins, runs) : undefined,
     })
@@ -402,7 +402,7 @@ export async function datamosh(
     blob = await restoreSourceAudio(ff, blob, inputs[0], prepared.hasAudio, trim, timing?.duration, spans)
   }
   onProgress?.(1, 'Done')
-  return composite ? attachRenderReference(blob, composite.reference) : blob
+  return composite?.reference ? attachRenderReference(blob, composite.reference) : blob
   } finally {
     await cleanup(ff, ['a.in', 'a.avi', 'b.in', 'b.avi', 'in.src', 'work.avi', 'm.avi', 'out.mp4', ...COMPOSITE_FILES])
   }

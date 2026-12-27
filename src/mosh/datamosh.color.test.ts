@@ -3,11 +3,15 @@ import type { FFmpeg } from '@ffmpeg/ffmpeg'
 import { writeAvi } from './avi'
 import { clearPreparedSources } from './mediaPreparation'
 import { datamosh, type MoshEffect } from './datamosh'
+import { getRenderReference } from './renderArtifacts'
 
 const runtime = vi.hoisted(() => ({
   ff: null as FFmpeg | null,
   description: 'Stream #0:0: Video: h264, yuv420p(tv, bt709)',
   listeners: new Set<(line: string) => void>(),
+}))
+vi.mock('./frameTimeline', () => ({
+  inspectFrameTimeline: async () => ({ timestamps: [0, 0.04], endTime: 0.1, startTime: 0, width: 16, height: 16 }),
 }))
 vi.mock('./ffmpeg', () => ({
   getFFmpeg: async () => runtime.ff,
@@ -20,9 +24,21 @@ vi.mock('./ffmpeg', () => ({
 
 function engine() {
   const commands: string[][] = []
-  const head = new Uint8Array(12)
-  head.set([0x52, 0x49, 0x46, 0x46], 0)
-  head.set([0x41, 0x56, 0x49, 0x20], 8)
+  // Minimal 16x16 video stream with the ordinal 25 fps AVI work clock.
+  const head = new Uint8Array(124)
+  const view = new DataView(head.buffer)
+  const ascii = new TextEncoder()
+  head.set(ascii.encode('RIFF'), 0)
+  head.set(ascii.encode('AVI strh'), 8)
+  view.setUint32(16, 56, true)
+  head.set(ascii.encode('vids'), 20)
+  view.setUint32(40, 1, true)
+  view.setUint32(44, 25, true)
+  head.set(ascii.encode('strf'), 76)
+  view.setUint32(80, 40, true)
+  view.setUint32(84, 40, true)
+  view.setInt32(88, 16, true)
+  view.setInt32(92, 16, true)
   const avi = writeAvi(head, [
     { id: '00dc', data: new Uint8Array([0, 0, 1, 0xb6, 0]) },
     { id: '00dc', data: new Uint8Array([0, 0, 1, 0xb6, 0x40]) },
@@ -72,6 +88,51 @@ describe('color provenance across the metadata-free AVI boundary', () => {
     const encode = commands.find((args) => args.includes('m.avi'))!
     expect(encode).not.toContain('-colorspace')
     expect(encode).not.toContain('-color_trc')
+  })
+})
+
+describe('clean video work during web renders', () => {
+  const full = { in: 0, out: 2 }
+  const clip = () => new File(['source'], 'clip.mp4')
+
+  it('preserves variable frame times without a clean encode or merge for a whole-frame download', async () => {
+    const commands = engine()
+    const result = await datamosh([clip()], { effect: 'bloom', intensity: 2 / 3, frameRange: full, comparison: false })
+    const encode = commands.find(args => args.includes('m.avi'))!
+    expect(encode[encode.indexOf('-bsf:v') + 1]).toMatch(/setts=.*40000.*60000/)
+    expect(encode).not.toContain('-filter_complex')
+    expect(commands.flat()).not.toContain('clean-input.avi')
+    expect(commands.flat()).not.toContain('clean-reference.mp4')
+    expect(getRenderReference(result)).toBeUndefined()
+  })
+
+  it.each([
+    { frameRange: { in: 0, out: 1 } },
+    { frameRange: { ...full, invert: true } },
+    { frameRange: { in: 1, out: 2 }, trimToFrameRange: true },
+    { frameRange: full, mask: { kind: 'rectangle' as const, points: [{ x: 0, y: 0 }, { x: 0.5, y: 1 }] } },
+  ])('retains the clean pixels for a selective download %o', async options => {
+    const commands = engine()
+    const result = await datamosh([clip()], { effect: 'bloom', ...options, comparison: false })
+    const encode = commands.find(args => args.includes('m.avi'))!
+    expect(encode).toContain('clean-mapped.avi')
+    expect(encode[encode.indexOf('-filter_complex') + 1]).toContain('maskedmerge')
+    expect(commands.flat()).not.toContain('clean-reference.mp4')
+    expect(getRenderReference(result)).toBeUndefined()
+  })
+
+  it.each([{ preview: true, comparison: false }, { comparison: true }])('keeps a matched original for %o', async options => {
+    const commands = engine()
+    const result = await datamosh([clip()], { effect: 'bloom', frameRange: full, ...options })
+    expect(commands.flat()).toContain('clean-reference.mp4')
+    expect(getRenderReference(result)?.type).toBe('video/mp4')
+  })
+
+  it('skips both clean transcodes for a two-clip download', async () => {
+    const commands = engine()
+    const result = await datamosh([clip(), clip()], { effect: 'transition', comparison: false })
+    expect(commands.flat().some(arg => arg.startsWith('transition-clean'))).toBe(false)
+    expect(getRenderReference(result)).toBeUndefined()
   })
 })
 

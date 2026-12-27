@@ -9,6 +9,18 @@ import PreviewComparison, { type PreviewPair } from './PreviewComparison'
 import { PREVIEW_MAX_DIMENSION } from '../mosh/mediaPreparation'
 
 const EDIT_DEBOUNCE_MS = 120
+const MAX_RECENT_PREVIEWS = 2
+const MAX_PAIR_BYTES = 8 * 1024 * 1024
+
+// renderArtifacts keeps the matched original and any comparison note keyed by
+// the result Blob. Keep only that Blob, never a File input or a playback URL.
+function rememberPreview(recent: Map<string, Blob>, key: string, result: Blob) {
+  if ('__TAURI_INTERNALS__' in window) return
+  if (result.size + (getRenderReference(result)?.size ?? 0) > MAX_PAIR_BYTES) return
+  recent.delete(key)
+  recent.set(key, result)
+  if (recent.size > MAX_RECENT_PREVIEWS) recent.delete(recent.keys().next().value!)
+}
 
 interface Props {
   clipA: File
@@ -93,7 +105,8 @@ export default function EffectPreview({
   const [completed, setCompleted] = useState<PreviewPair | null>(null)
   const [pending, setPending] = useState<PreviewPair | null>(null)
   const completedRef = useRef<PreviewPair | null>(null)
-  const pendingRef = useRef<PreviewPair | null>(null)
+  const pendingRef = useRef<{ pair: PreviewPair; result: Blob } | null>(null)
+  const recent = useRef(new Map<string, Blob>())
   const ownedUrls = useRef(new Set<string>())
   const failedRef = useRef<{ key: string; retry: number; error: string } | null>(null)
   const shouldRun = active && enabled
@@ -126,6 +139,11 @@ export default function EffectPreview({
   const lifecycle = !shouldRun || !job ? IDLE
     : preview.jobKey !== job.key || preview.retry !== retry || preview.status === 'idle' ? PREPARING : preview
   useEffect(() => { onLifecycleChange?.(lifecycle) }, [lifecycle, onLifecycleChange])
+
+  useEffect(() => {
+    const cache = recent.current
+    return () => cache.clear()
+  }, [clipA, clipB])
 
   useEffect(() => () => {
     for (const url of ownedUrls.current) URL.revokeObjectURL(url)
@@ -162,15 +180,17 @@ export default function EffectPreview({
     }
 
     const controller = new AbortController()
+    const cached = recent.current.get(job.key)
     setPreview({ ...PREPARING, jobKey: job.key, retry })
     const start = () => {
       lastStartedEffect.current = job.options.effect
-      setPreview((current) => ({ ...current, phase: 'queued' }))
-      void processMoshQueued(job.inputs, job.options, (progress, phase) => {
+      if (!cached) setPreview((current) => ({ ...current, phase: 'queued' }))
+      const render = cached ? Promise.resolve(cached) : processMoshQueued(job.inputs, job.options, (progress, phase) => {
         if (!controller.signal.aborted) {
           setPreview((current) => ({ ...current, progress, phase: phase.toLowerCase() }))
         }
-      }, controller.signal).then((blob) => {
+      }, controller.signal)
+      void render.then((blob) => {
         if (controller.signal.aborted) return
         const reference = getRenderReference(blob)
         const comparisonNote = getComparisonNote(blob) ?? (!reference && job.options.effect === 'transition' ? 'Original comparison unavailable for this transition.' : undefined)
@@ -185,11 +205,12 @@ export default function EffectPreview({
           sourceStart: job.sourceStart ?? 0,
           comparisonNote,
         }
-        pendingRef.current = candidate
+        pendingRef.current = { pair: candidate, result: blob }
         setPending(candidate)
         setPreview({ status: 'working', progress: 1, phase: 'loading preview', error: null, jobKey: job.key, retry })
       }).catch((error: unknown) => {
         if (controller.signal.aborted) return
+        recent.current.delete(job.key)
         const message = error instanceof Error ? error.message : 'Preview render failed'
         failedRef.current = { key: job.key, retry, error: message }
         setPreview((current) => ({
@@ -200,7 +221,7 @@ export default function EffectPreview({
     }
     // A new effect starts at once; slider drags on one effect share a brief
     // debounce. Superseded renders are cancelled by the abort below.
-    const timer = window.setTimeout(start, lastStartedEffect.current === job.options.effect ? EDIT_DEBOUNCE_MS : 0)
+    const timer = window.setTimeout(start, !cached && lastStartedEffect.current === job.options.effect ? EDIT_DEBOUNCE_MS : 0)
 
     return () => {
       window.clearTimeout(timer)
@@ -210,21 +231,27 @@ export default function EffectPreview({
 
   const accept = (key: string, durations?: { result?: number }) => {
     const candidate = pendingRef.current
-    if (!shouldRun || !candidate || candidate.key !== key || currentJob.current?.key !== key) return
-    completedRef.current = candidate
+    if (!shouldRun || !candidate || candidate.pair.key !== key || currentJob.current?.key !== key) return
+    // Admit only after the viewer has decoded the requested preview. A hit
+    // follows this same path with fresh URLs and must pass the same checks.
+    rememberPreview(recent.current, key, candidate.result)
+    completedRef.current = candidate.pair
     pendingRef.current = null
     failedRef.current = null
-    setCompleted(candidate)
+    setCompleted(candidate.pair)
     setPending(null)
     setPreview({ status: 'done', progress: 1, phase: '', error: null, jobKey: key, retry })
     const seconds = durations?.result
     onPreviewLength?.(seconds !== undefined && Number.isFinite(seconds) ? seconds : null)
   }
   const failMedia = (key: string, message: string) => {
-    const candidateFailed = pendingRef.current?.key === key
-    if (!candidateFailed && (completedRef.current?.key !== key || currentJob.current?.key !== key)) return
+    const candidateFailed = pendingRef.current?.pair.key === key
+    if (currentJob.current?.key !== key || (!candidateFailed && completedRef.current?.key !== key)) return
+    recent.current.delete(key)
     failedRef.current = { key, retry, error: message }
     if (candidateFailed) { pendingRef.current = null; setPending(null) }
+    // A failed visible pair would otherwise occupy the retry's identical key.
+    else { completedRef.current = null; setCompleted(null) }
     setPreview({ status: 'error', progress: 0, phase: '', error: message, jobKey: key, retry })
   }
   const sourcePair: PreviewPair = { key: `source:${sourceUrl}`, referenceUrl: sourceUrl, referenceTrim: trim, sourceStart: trim?.start ?? 0, aspectRatio, referenceLabel: effect === 'transition' ? 'Original A' : undefined }

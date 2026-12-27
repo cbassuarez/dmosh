@@ -385,7 +385,7 @@ export async function gpuDatamosh(
   }
 
   const enc = new Mp4Encoder(W, H, clip.fps)
-  const makeReference = Boolean(options.preview || options.comparison || options.mask || interval)
+  const makeReference = Boolean(options.preview || options.comparison)
   const referenceEncoder = makeReference ? new Mp4Encoder(W, H, clip.fps) : null
   const referenceCanvas = referenceEncoder ? new OffscreenCanvas(W, H) : null
   const referenceContext = referenceCanvas?.getContext('2d')

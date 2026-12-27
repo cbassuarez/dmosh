@@ -449,9 +449,11 @@ export default function MoshApp() {
   const exportJob = useMemo(() => {
     if (!clipA || !ready) return null
     const inputs = needsTwo ? [clipA, clipB!] : [clipA]
-    const options: MoshOptions = { effect, intensity, compression, motionBlackBackground: activeMotionBlackBackground, seed, keepAudio, frameRange: activeFrameRange, trimToFrameRange, mask: activeMask, comparison: true, dropI, dropP, repeat }
+    // The web take viewer compares finished takes directly. Only previews need
+    // a separate Original. Keep the desktop export contract unchanged.
+    const options: MoshOptions = { effect, intensity, compression, motionBlackBackground: activeMotionBlackBackground, seed, keepAudio, frameRange: activeFrameRange, trimToFrameRange, mask: activeMask, comparison: isDesktop, dropI, dropP, repeat }
     return { inputs, options, key: renderKey(inputs, options) }
-  }, [clipA, clipB, ready, needsTwo, effect, intensity, compression, activeMotionBlackBackground, seed, keepAudio, activeFrameRange, trimToFrameRange, activeMask, dropI, dropP, repeat])
+  }, [clipA, clipB, ready, needsTwo, effect, intensity, compression, activeMotionBlackBackground, seed, keepAudio, activeFrameRange, trimToFrameRange, activeMask, isDesktop, dropI, dropP, repeat])
   const jobKey = exportJob?.key
   useEffect(() => { setView('preview') }, [jobKey])
 

@@ -49,6 +49,115 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('effect preview requests', () => {
+  it('restores a decoded pair with fresh URLs and waits for both layers without rendering again', async () => {
+    const original = new Blob(['clean'])
+    const result = attachRenderReference(new Blob(['effect']), original)
+    mocks.process.mockResolvedValueOnce(result)
+    const view = render(<EffectPreview {...props} />)
+    await advance()
+    loadPending(view.container)
+    view.rerender(<EffectPreview {...props} intensity={0.9} />)
+    await advance()
+    loadPending(view.container)
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-1')
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-2')
+
+    view.rerender(<EffectPreview {...props} />)
+    await advance(0)
+    expect(mocks.process).toHaveBeenCalledTimes(2)
+    expect(URL.createObjectURL).toHaveBeenNthCalledWith(5, result)
+    expect(URL.createObjectURL).toHaveBeenNthCalledWith(6, original)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-3')
+    loadPending(view.container)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-5')
+    expect(screen.getByLabelText('Original preview')).toHaveProperty('src', 'blob:preview-6')
+    view.unmount()
+    for (let i = 1; i <= 6; i++) expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-' + i)
+  })
+
+  it('bounds recent previews by recency and the combined size of each result and its reference', async () => {
+    const view = render(<EffectPreview {...props} />)
+    const show = async (compression: number) => {
+      view.rerender(<EffectPreview {...props} compression={compression} />)
+      await advance()
+      loadPending(view.container)
+    }
+    await show(8)
+    await show(6)
+    await show(8)
+    await show(7)
+    await show(8)
+    expect(mocks.process).toHaveBeenCalledTimes(3)
+    await show(6)
+    expect(mocks.process).toHaveBeenCalledTimes(4)
+
+    // Both layers separately fit, but retaining the pair would exceed 8 MiB.
+    const reference = new Blob([new Uint8Array(8 * 1024 * 1024)])
+    mocks.process.mockResolvedValueOnce(attachRenderReference(new Blob(['result']), reference))
+    await show(9)
+    await show(8)
+    await show(9)
+    expect(mocks.process.mock.calls.map(([, options]) => options.compression)).toEqual([8, 6, 7, 6, 9, 9])
+  })
+
+  it('drops the recent entries on replacement of either source, even with identical names', async () => {
+    const first = new File(['A'], 'same.mp4')
+    const second = new File(['B'], 'same.mp4')
+    const view = render(<EffectPreview {...props} effect="transition" clipA={first} clipB={second} />)
+    for (const [clipA, clipB] of [[first, second], [first, first], [first, second], [second, second], [first, second]]) {
+      view.rerender(<EffectPreview {...props} effect="transition" clipA={clipA} clipB={clipB} />)
+      await advance()
+      loadPending(view.container)
+    }
+    expect(mocks.process).toHaveBeenCalledTimes(5)
+  })
+
+  it('discards a superseded candidate before decode and invalidates a cached pair on media error', async () => {
+    const view = render(<EffectPreview {...props} />)
+    await advance()
+    view.rerender(<EffectPreview {...props} effect="shuffle" />)
+    await advance()
+    loadPending(view.container)
+    view.rerender(<EffectPreview {...props} />)
+    await advance()
+    expect(mocks.process).toHaveBeenCalledTimes(3)
+    loadPending(view.container)
+    view.rerender(<EffectPreview {...props} effect="shuffle" />)
+    await advance()
+    expect(mocks.process).toHaveBeenCalledTimes(3)
+    fireEvent.error(view.container.querySelector('[data-preview-pair][aria-hidden="true"] video')!)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-5')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry preview' }))
+    await advance()
+    expect(mocks.process).toHaveBeenCalledTimes(4)
+    loadPending(view.container)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('allows a fresh render after the visible preview fails during playback', async () => {
+    const view = render(<EffectPreview {...props} />)
+    await advance()
+    loadPending(view.container)
+    fireEvent.error(shownResult(view.container)!)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry preview' }))
+    await advance()
+    expect(mocks.process).toHaveBeenCalledTimes(2)
+    loadPending(view.container)
+    expect(shownResult(view.container)?.src).toBe('blob:preview-3')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the native render path independent of web preview caching', async () => {
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    const view = render(<EffectPreview {...props} />)
+    for (const effect of ['bloom', 'shuffle', 'bloom'] as const) {
+      view.rerender(<EffectPreview {...props} effect={effect} />)
+      await advance()
+      loadPending(view.container)
+    }
+    expect(mocks.process).toHaveBeenCalledTimes(3)
+  })
+
   it('renders nothing while the source is being read and holds the source dimmed', async () => {
     const view = render(<EffectPreview {...props} trim={undefined} range={undefined} effect="bloom" preparingSource enabled={false} />)
     await advance()
