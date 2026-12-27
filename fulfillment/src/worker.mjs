@@ -1,28 +1,72 @@
-// dmosh license fulfillment — a Stripe webhook that mints a license key on
-// purchase and emails it to the buyer. Standard Web APIs (fetch, crypto.subtle),
-// so it runs on Cloudflare Workers, Deno Deploy, or Vercel/Netlify Edge.
-//
-// Secrets:  STRIPE_WEBHOOK_SECRET, LICENSE_PRIVATE_KEY, RESEND_API_KEY
-// Vars:     FROM_EMAIL, DOWNLOAD_URL
+// This destination only handles direct-account dmosh Payment Link purchases.
 import { mintKey } from './license.mjs'
+import { deliver } from './delivery.mjs'
 
 const enc = new TextEncoder()
+const events = new Set(['checkout.session.completed', 'checkout.session.async_payment_succeeded'])
+const id = (value) => typeof value === 'string' ? value : value?.id
 
-/** Verify Stripe's `Stripe-Signature` header (HMAC-SHA256 over `t.payload`). */
-async function verifyStripe(payload, header, secret, toleranceSec = 300) {
-  if (!header) return false
-  const parts = Object.fromEntries(header.split(',').map((p) => p.split('=')))
-  const { t, v1 } = parts
-  if (!t || !v1) return false
-  if (Math.abs(Date.now() / 1000 - Number(t)) > toleranceSec) return false
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  const mac = await crypto.subtle.sign('HMAC', key, enc.encode(`${t}.${payload}`))
-  const hex = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('')
-  // constant-time-ish compare
-  if (hex.length !== v1.length) return false
-  let diff = 0
-  for (let i = 0; i < hex.length; i++) diff |= hex.charCodeAt(i) ^ v1.charCodeAt(i)
-  return diff === 0
+// Verify the original bytes, including whitespace. During a signing-secret
+// rotation Stripe can supply more than one v1 signature.
+async function verifyStripe(raw, header, secret) {
+  const fields = (header ?? '').split(',').map((part) => part.trim())
+  const times = fields.filter((field) => field.startsWith('t='))
+  if (times.length !== 1 || !/^t=\d+$/.test(times[0])) return false
+  const t = times[0].slice(2)
+  if (Math.abs(Date.now() / 1000 - Number(t)) > 300) return false
+  const prefix = enc.encode(t + '.')
+  const payload = new Uint8Array(prefix.length + raw.byteLength)
+  payload.set(prefix)
+  payload.set(new Uint8Array(raw), prefix.length)
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify'])
+  for (const field of fields) {
+    if (!/^v1=[0-9a-f]{64}$/.test(field)) continue
+    const signature = Uint8Array.from(field.slice(3).match(/../g), (pair) => parseInt(pair, 16))
+    if (await crypto.subtle.verify('HMAC', key, signature, payload)) return true
+  }
+  return false
+}
+
+function configured(env) {
+  // An absent floor is allowed for fresh installations. An invalid or future
+  // floor must fail visibly so a bad cutover cannot discard new purchases.
+  const floor = env.DMOSH_CUTOVER_EPOCH
+  return ['test', 'live'].includes(env.STRIPE_MODE) &&
+    (env.STRIPE_MODE !== 'live' || floor === undefined ||
+      (/^[1-9][0-9]{9}$/.test(floor) && Number(floor) <= Math.floor(Date.now() / 1000))) &&
+    /^(sk|rk)_(test|live)_[a-zA-Z0-9]+$/.test(env.STRIPE_SECRET_KEY) &&
+    env.STRIPE_SECRET_KEY.split('_')[1] === env.STRIPE_MODE &&
+    /^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET) &&
+    /^plink_[a-zA-Z0-9]+$/.test(env.DMOSH_PAYMENT_LINK_ID) &&
+    /^price_[a-zA-Z0-9]+$/.test(env.DMOSH_PRICE_ID) &&
+    /^prod_[a-zA-Z0-9]+$/.test(env.DMOSH_PRODUCT_ID) &&
+    env.ORDERS?.prepare && env.LICENSE_PRIVATE_KEY && env.RESEND_API_KEY && env.FROM_EMAIL && env.DOWNLOAD_URL
+}
+
+async function paidBuyer(env, ref) {
+  const response = await fetch('https://api.stripe.com/v1/checkout/sessions/' + ref + '?expand[]=line_items', {
+    headers: { Authorization: 'Bearer ' + env.STRIPE_SECRET_KEY, 'Stripe-Version': '2026-11-18.endive' },
+    redirect: 'manual',
+  })
+  if (!response.ok) throw new Error('Stripe retrieval failed')
+  const session = await response.json()
+  if (session?.object !== 'checkout.session' || session.id !== ref) throw new Error('Wrong session')
+  if (session.livemode !== (env.STRIPE_MODE === 'live') || id(session.payment_link) !== env.DMOSH_PAYMENT_LINK_ID ||
+      session.mode !== 'payment' || session.status !== 'complete' || session.payment_status !== 'paid' ||
+      !Number.isSafeInteger(session.amount_total) || session.amount_total <= 0) return null
+  const items = session.line_items
+  if (!Array.isArray(items?.data) || typeof items.has_more !== 'boolean') throw new Error('Missing line items')
+  if (items.has_more || items.data.length !== 1) return null
+  const [item] = items.data
+  if (item?.quantity !== 1) return null
+  // A paid order on our own link may signal an offer change. Surface it for
+  // review instead of acknowledging it as a different merchant's checkout.
+  if (item.price?.id !== env.DMOSH_PRICE_ID || id(item.price.product) !== env.DMOSH_PRODUCT_ID) {
+    throw new Error('Paid offer mismatch')
+  }
+  const email = session.customer_details?.email?.trim() || session.customer_email?.trim()
+  if (!email) throw new Error('Missing buyer')
+  return email
 }
 
 function emailHtml(env, key) {
@@ -37,49 +81,58 @@ function emailHtml(env, key) {
     </div>`
 }
 
-async function sendEmail(env, to, key) {
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: env.FROM_EMAIL,
-      to,
-      subject: 'Your dmosh desktop license key',
-      html: emailHtml(env, key),
-    }),
-  })
-  if (!res.ok) throw new Error(`email send failed: ${res.status} ${await res.text()}`)
-}
-
 export default {
   async fetch(request, env) {
-    if (request.method === 'GET') return new Response('dmosh fulfillment: ok')
-    if (request.method !== 'POST') return new Response('method not allowed', { status: 405 })
-
-    const payload = await request.text()
-    if (!(await verifyStripe(payload, request.headers.get('stripe-signature'), env.STRIPE_WEBHOOK_SECRET))) {
-      return new Response('invalid signature', { status: 400 })
+    if (request.method === 'GET') {
+      const ready = configured(env)
+      return new Response(ready ? 'dmosh fulfillment v2' : 'configuration incomplete', {
+        status: ready ? 200 : 503, headers: { 'Cache-Control': 'no-store' },
+      })
     }
+    if (request.method !== 'POST') return new Response('method not allowed', { status: 405 })
+    if (!configured(env)) return new Response('configuration incomplete', { status: 503 })
 
     let event
     try {
-      event = JSON.parse(payload)
+      const raw = await request.arrayBuffer()
+      if (!await verifyStripe(raw, request.headers.get('stripe-signature'), env.STRIPE_WEBHOOK_SECRET)) {
+        return new Response('invalid signature', { status: 400 })
+      }
+      event = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw))
     } catch {
-      return new Response('bad json', { status: 400 })
+      return new Response('bad request', { status: 400 })
     }
-    if (event.type !== 'checkout.session.completed') return new Response('ignored', { status: 200 })
 
-    const session = event.data.object
-    const email = session.customer_details?.email || session.customer_email
-    if (!email) return new Response('no email on session', { status: 200 })
+    const live = env.STRIPE_MODE === 'live'
+    const ref = event?.data?.object
+    if (!events.has(event?.type) || event.livemode !== live || event.account != null || event.context != null ||
+        ref?.object !== 'checkout.session' || ref.livemode !== live ||
+        typeof ref.id !== 'string' || !/^cs_(test|live)_[a-zA-Z0-9]+$/.test(ref.id) || !ref.id.startsWith('cs_' + env.STRIPE_MODE + '_') ||
+        id(ref.payment_link) !== env.DMOSH_PAYMENT_LINK_ID) return new Response('ignored')
+
+    // A replay has a fresh signature timestamp but retains the original event
+    // creation time. Never reject a new successful payment based on session age.
+    if (live && env.DMOSH_CUTOVER_EPOCH !== undefined) {
+      if (!Number.isSafeInteger(event.created) || event.created <= 0) {
+        return new Response('fulfillment pending', { status: 503 })
+      }
+      if (event.created < Number(env.DMOSH_CUTOVER_EPOCH)) return new Response('ignored')
+    }
 
     try {
-      const key = await mintKey(env.LICENSE_PRIVATE_KEY, email)
-      await sendEmail(env, email, key)
-    } catch (e) {
-      // Non-2xx → Stripe retries with backoff, so a transient failure self-heals.
-      return new Response(`fulfillment error: ${e.message}`, { status: 500 })
+      const email = await paidBuyer(env, ref.id)
+      if (!email) return new Response('ignored')
+      const body = JSON.stringify({
+        from: env.FROM_EMAIL,
+        to: live ? email : 'delivered@resend.dev',
+        subject: 'Your dmosh desktop license key',
+        html: emailHtml(env, mintKey(env.LICENSE_PRIVATE_KEY, email)),
+      })
+      await deliver(env, 'dmosh/' + env.STRIPE_MODE + '/' + ref.id, body)
+      return new Response('ok')
+    } catch {
+      // Stripe can retry without exposing provider responses or license data.
+      return new Response('fulfillment pending', { status: 503 })
     }
-    return new Response('ok', { status: 200 })
   },
 }

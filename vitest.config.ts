@@ -6,6 +6,7 @@ export default defineConfig({
     environment: "node",
     globals: true,
     // e2e/ holds Playwright specs that drive the real app in a browser.
-    exclude: ["**/node_modules/**", "dist/**", ".git/**", "e2e/**"],
+    // The separate fulfillment package runs node:test with Node 22's SQLite.
+    exclude: ["**/node_modules/**", "dist/**", ".git/**", "e2e/**", "fulfillment/test/**"],
   },
 });

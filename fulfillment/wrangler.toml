@@ -14,3 +14,15 @@ DOWNLOAD_URL = "https://github.com/cbassuarez/dmosh/releases/latest"
 #   wrangler secret put STRIPE_WEBHOOK_SECRET
 #   wrangler secret put LICENSE_PRIVATE_KEY     # the base64url 32-byte seed from `licctl keygen`
 #   wrangler secret put RESEND_API_KEY
+# Deployment also requires a mode-specific STRIPE_SECRET_KEY secret.
+# Copy to wrangler.test.toml, use a separate Worker name, and complete
+# these bindings there before testing. See README.md for cutover checks.
+# STRIPE_MODE = "test"
+# DMOSH_PAYMENT_LINK_ID = "plink_..."
+# DMOSH_PRICE_ID = "price_..."
+# DMOSH_PRODUCT_ID = "prod_..."
+#
+# [[d1_databases]]
+# binding = "ORDERS"
+# database_name = "dmosh-orders-test"
+# database_id = "..."

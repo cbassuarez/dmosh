@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node test/interop.mjs"
+    "test": "npm run test:checkout && node test/interop.mjs",
+    "test:checkout": "node --test test/checkout.test.mjs"
   },
   "dependencies": {
     "@noble/ed25519": "^2.1.0",
