@@ -107,6 +107,32 @@ test('every effect switch shows only the selected effect\'s length, and holds th
   expect(violations).toEqual([])
 })
 
+test('an edit during the first comparison encode reuses the source frames on a fresh worker', async ({ page }) => {
+  // Interrupt after both AVIs are cached, before the first pair is playable.
+  // The replacement worker must handle a timed MP4 as its very first command.
+  await page.addInitScript(() => {
+    let switched = false
+    Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+      apply(send, worker, args) {
+        const result = Reflect.apply(send, worker, args)
+        const [message] = args
+        if (!switched && message?.type === 'EXEC' && message.data?.args?.at(-1) === 'clean-reference.mp4') {
+          switched = true
+          queueMicrotask(() => document.querySelector<HTMLButtonElement>('button[data-effect-demo=shuffle]')?.click())
+        }
+        return result
+      },
+    })
+  })
+  await open(page)
+  await expect(page.locator('button[data-effect-demo=shuffle]')).toHaveAttribute('aria-pressed', 'true', { timeout: 60_000 })
+  const violations: string[] = []
+  const state = await settle(page, 'shuffle', violations)
+  expect(state.videos).toHaveLength(2)
+  expect(await previewFrames(page)).toBe(FRAMES.shuffle)
+  expect(violations).toEqual([])
+})
+
 test('the Original and the preview play in lockstep at normal speed', async ({ page }) => {
   await open(page)
   await settle(page, 'bloom', [])

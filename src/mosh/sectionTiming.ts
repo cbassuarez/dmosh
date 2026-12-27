@@ -54,6 +54,10 @@ function packetExpression(values: number[]): string {
 export function sectionVideoArgs(timing: ReturnType<typeof sectionTiming> | undefined): string[] {
   if (!timing) return []
   return [
+    // Cached AVIs can make this the first command on a replacement worker.
+    // Pass each frame through once. Otherwise FFmpeg can duplicate frames to
+    // fill the microsecond time base before setts restores the source clock.
+    '-fps_mode', 'passthrough',
     '-bf', '0', '-enc_time_base', `1:${CLOCK}`, '-video_track_timescale', String(CLOCK),
     '-bsf:v', `setts=ts=${packetExpression(timing.starts)}:duration=${packetExpression(timing.durations)}`,
   ]

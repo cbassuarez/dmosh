@@ -100,6 +100,7 @@ describe('clean video work during web renders', () => {
     const result = await datamosh([clip()], { effect: 'bloom', intensity: 2 / 3, frameRange: full, comparison: false })
     const encode = commands.find(args => args.includes('m.avi'))!
     expect(encode[encode.indexOf('-bsf:v') + 1]).toMatch(/setts=.*40000.*60000/)
+    expect(encode[encode.indexOf('-fps_mode') + 1]).toBe('passthrough')
     expect(encode).not.toContain('-filter_complex')
     expect(commands.flat()).not.toContain('clean-input.avi')
     expect(commands.flat()).not.toContain('clean-reference.mp4')
@@ -124,7 +125,8 @@ describe('clean video work during web renders', () => {
   it.each([{ preview: true, comparison: false }, { comparison: true }])('keeps a matched original for %o', async options => {
     const commands = engine()
     const result = await datamosh([clip()], { effect: 'bloom', frameRange: full, ...options })
-    expect(commands.flat()).toContain('clean-reference.mp4')
+    const reference = commands.find(args => args.includes('clean-reference.mp4'))!
+    expect(reference[reference.indexOf('-fps_mode') + 1]).toBe('passthrough')
     expect(getRenderReference(result)?.type).toBe('video/mp4')
   })
 
