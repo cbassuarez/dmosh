@@ -33,6 +33,14 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); inspectTimeline.mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('preview comparison', () => {
+  it('identifies a short opening even with original comparison switched off', () => {
+    const view = render(<PreviewComparison pair={pair} comparisonEnabled={false} resultLabel="Opening preview" />)
+    expect(screen.getByText('Opening preview')).toBeTruthy()
+    expect(screen.queryByText('Original')).toBeNull()
+    view.rerender(<PreviewComparison pair={pair} comparisonEnabled={false} />)
+    expect(screen.queryByText('Opening preview')).toBeNull()
+  })
+
   it('exposes both split endpoints without changing the shared video geometry', () => {
     const view = render(<PreviewComparison pair={pair} />)
     const stage = view.container.querySelector('.preview-comparison-stage') as HTMLDivElement

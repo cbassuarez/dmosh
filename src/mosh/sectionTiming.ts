@@ -32,6 +32,35 @@ export function sectionTiming(timeline: FrameTimeline, origins: number[], runs: 
   return { starts, durations, duration: cursor / CLOCK, audioSpans }
 }
 
+type PacketTiming = Pick<ReturnType<typeof sectionTiming>, 'starts' | 'durations'>
+
+/** For the clean reference only, hold each packet for all consecutive copies
+ * of its picture. Stream copy is safe only with every original in order. */
+export function repeatedPictureTiming(inputCount: number, origins: number[], timing: PacketTiming): PacketTiming | undefined {
+  if (origins.length <= inputCount || origins[0] !== 0 || origins[origins.length - 1] !== inputCount - 1 ||
+      origins.length !== timing.starts.length || origins.length !== timing.durations.length) return
+  const starts: number[] = []
+  const durations: number[] = []
+  for (let i = 0; i < origins.length; i++) {
+    const origin = origins[i]
+    if (origin === starts.length) {
+      starts.push(timing.starts[i])
+      durations.push(timing.durations[i])
+    } else if (origin === starts.length - 1) {
+      durations[origin] += timing.durations[i]
+    } else return
+  }
+  return { starts, durations }
+}
+
+/** Reject a remux if the muxer rounded a boundary or lost the final hold. */
+export function matchesPacketTiming(actual: FrameTimeline, { starts, durations }: PacketTiming): boolean {
+  const last = starts.length - 1
+  return actual.startTime === 0 && actual.timestamps.length === starts.length &&
+    actual.timestamps.every((time, i) => Math.round(time * CLOCK) === starts[i]) &&
+    Math.round(actual.endTime * CLOCK) === starts[last] + durations[last]
+}
+
 /** Use affine runs for constant cadence and a balanced lookup for irregular sections. */
 function packetExpression(values: number[]): string {
   const spans: { start: number; expression: string }[] = []
@@ -50,6 +79,11 @@ function packetExpression(values: number[]): string {
   return tree(0, spans.length)
 }
 
+export function packetTimingArgs(timing: PacketTiming): string[] {
+  return ['-video_track_timescale', String(CLOCK),
+    '-bsf:v', `setts=ts=${packetExpression(timing.starts)}:duration=${packetExpression(timing.durations)}`]
+}
+
 /** AVI is an ordinal work stream. Restore the source-derived clock after H.264 encoding. */
 export function sectionVideoArgs(timing: ReturnType<typeof sectionTiming> | undefined): string[] {
   if (!timing) return []
@@ -58,7 +92,6 @@ export function sectionVideoArgs(timing: ReturnType<typeof sectionTiming> | unde
     // Pass each frame through once. Otherwise FFmpeg can duplicate frames to
     // fill the microsecond time base before setts restores the source clock.
     '-fps_mode', 'passthrough',
-    '-bf', '0', '-enc_time_base', `1:${CLOCK}`, '-video_track_timescale', String(CLOCK),
-    '-bsf:v', `setts=ts=${packetExpression(timing.starts)}:duration=${packetExpression(timing.durations)}`,
+    '-bf', '0', '-enc_time_base', `1:${CLOCK}`, ...packetTimingArgs(timing),
   ]
 }

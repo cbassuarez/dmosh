@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { tauriBackend } from './tauriBackend'
+import { checkNativeSource, tauriBackend } from './tauriBackend'
 import { getComparisonNote, getRenderReference } from './renderArtifacts'
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -25,6 +25,27 @@ beforeEach(() => {
 })
 
 describe('native request identity', () => {
+  it('validates an import without rendering and reuses the staged clip', async () => {
+    const file = new File(['video'], 'phone.mov')
+    await checkNativeSource(file, new AbortController().signal)
+    expect(mocks.invoke).toHaveBeenCalledWith('check_source', { id: 'source-1' })
+    expect(mocks.invoke).not.toHaveBeenCalledWith('mosh', expect.anything())
+    await tauriBackend.process([file], { effect: 'bloom', preview: true })
+    expect(mocks.invoke.mock.calls.filter(([cmd]) => cmd === 'stage_source')).toHaveLength(1)
+    expect(mocks.invoke).toHaveBeenCalledWith('mosh', expect.objectContaining({ sourceA: 'source-1' }))
+  })
+
+  it('releases failed and cancelled candidates and never reuses their IDs', async () => {
+    const file = new File(['corrupt'], 'bad.mov')
+    const controller = new AbortController()
+    mocks.invoke.mockResolvedValueOnce('failed').mockRejectedValueOnce(new Error('cannot decode'))
+    await expect(checkNativeSource(file, controller.signal)).rejects.toThrow('cannot decode')
+    expect(mocks.invoke).toHaveBeenCalledWith('release_source', { id: 'failed' })
+    mocks.invoke.mockResolvedValueOnce('aborted').mockImplementationOnce(async () => controller.abort())
+    await expect(checkNativeSource(file, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(mocks.invoke).toHaveBeenCalledWith('release_source', { id: 'aborted' })
+  })
+
   it('passes a source section with exports and keeps export counting enabled by default', async () => {
     const file = new File(['video'], 'phone.mov', { type: 'video/quicktime' })
     const result = await tauriBackend.process([file], {

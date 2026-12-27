@@ -9,6 +9,7 @@ const runtime = vi.hoisted(() => ({
   ff: null as FFmpeg | null,
   description: 'Stream #0:0: Video: h264, yuv420p(tv, bt709)',
   listeners: new Set<(line: string) => void>(),
+  progress: new Set<(ratio: number) => void>(),
 }))
 vi.mock('./frameTimeline', () => ({
   inspectFrameTimeline: async () => ({ timestamps: [0, 0.04], endTime: 0.1, startTime: 0, width: 16, height: 16 }),
@@ -19,10 +20,13 @@ vi.mock('./ffmpeg', () => ({
     runtime.listeners.add(listener)
     return () => runtime.listeners.delete(listener)
   },
-  onFfmpegProgress: () => () => {},
+  onFfmpegProgress: (_ff: FFmpeg, listener: (ratio: number) => void) => {
+    runtime.progress.add(listener)
+    return () => runtime.progress.delete(listener)
+  },
 }))
 
-function engine() {
+function engine(duringExec?: (output: string) => void) {
   const commands: string[][] = []
   // Minimal 16x16 video stream with the ordinal 25 fps AVI work clock.
   const head = new Uint8Array(124)
@@ -53,6 +57,7 @@ function engine() {
         for (const listener of runtime.listeners) listener(runtime.description)
         return 1
       }
+      duringExec?.(args[args.length - 1])
       return 0
     }),
   }
@@ -63,7 +68,43 @@ function engine() {
 beforeEach(() => {
   clearPreparedSources()
   runtime.listeners.clear()
+  runtime.progress.clear()
   runtime.description = 'Stream #0:0: Video: h264, yuv420p(tv, bt709)'
+})
+
+describe('timed preview progress', () => {
+  function emitFrames(output: string) {
+    // A bad duration ratio must not advance a timed preview to the end.
+    for (const listener of runtime.progress) listener(0.25)
+    const counts = output === 'work.avi' ? [1, 1, 0, 3, 2] : [2, 2, 1, 4, 5]
+    for (const n of counts) for (const listener of runtime.listeners) listener(`frame=   ${n} fps= 32`)
+  }
+  const clip = () => new File(['source'], 'clip.mp4')
+  const options = { effect: 'bloom' as const, intensity: 2 / 3, frameRange: { in: 0, out: 2 } }
+
+  it('counts two source frames, then five result frames, ignoring stale or invalid counts', async () => {
+    engine(emitFrames)
+    const report = vi.fn()
+    await datamosh([clip()], { ...options, preview: true }, report)
+    const ratios = (phase: string) => report.mock.calls.filter(([, name]) => name === phase)
+      .map(([ratio]) => Math.round(ratio * 100))
+    expect(ratios('Transcoding')).toEqual([35, 45, 55])
+    expect(ratios('Encoding')).toEqual([60, 74, 88, 95])
+    expect(runtime.listeners.size).toBe(0)
+    expect(runtime.progress.size).toBe(0)
+  })
+
+  it('preserves duration progress on exports and two-source previews', async () => {
+    engine(emitFrames)
+    const report = vi.fn()
+    await datamosh([clip()], options, report)
+    expect(report).toHaveBeenCalledWith(0.35 + 0.25 * 0.2, 'Transcoding')
+    expect(report).toHaveBeenCalledWith(0.6 + 0.25 * 0.35, 'Encoding')
+    report.mockClear()
+    await datamosh([clip(), clip()], { effect: 'transition', preview: true }, report)
+    expect(report).toHaveBeenCalledWith(0.4 + 0.25 * 0.2, 'Transcoding clip A')
+    expect(report).toHaveBeenCalledWith(0.82 + 0.25 * 0.18, 'Encoding')
+  })
 })
 
 describe('color provenance across the metadata-free AVI boundary', () => {

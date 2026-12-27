@@ -1,5 +1,5 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
-import { getFFmpeg } from './ffmpeg'
+import { getFFmpeg, onFfmpegLog } from './ffmpeg'
 import { resolveCodecCompression } from './codecCompression'
 import { BT709_ARGS, execChecked, x264Preset, fitVideoFilter, prepareMoshSource, restoreSourceAudio, validateTrim, type ClipTrim } from './mediaPreparation'
 import { parseAvi, writeAvi, type AviChunk } from './avi'
@@ -115,8 +115,21 @@ async function runExec(
   ff: FFmpeg,
   args: string[],
   onProgress?: (ratio: number) => void,
+  expectedFrames?: number,
 ): Promise<void> {
-  await execChecked(ff, args, onProgress)
+  if (!expectedFrames || !onProgress) return execChecked(ff, args, onProgress)
+  // The intermediate AVI runs at 25 fps and the effect can repeat frames.
+  // FFmpeg's duration ratio compares two different clocks in both passes.
+  let last = 0
+  const off = onFfmpegLog(line => {
+    const match = /^\s*frame=\s*(\d+)\b/.exec(line)
+    if (!match) return
+    const frame = Number(match[1])
+    if (frame <= last || frame > expectedFrames) return
+    last = frame
+    onProgress(frame / expectedFrames)
+  })
+  try { await execChecked(ff, args) } finally { off() }
 }
 
 /**
@@ -133,10 +146,11 @@ async function transcodeToChunks(
   gop: number,
   qscale: number,
   onProgress?: (ratio: number) => void,
-  { ordinalClock = false, motionOffset, motionBlackBackground }: {
+  { ordinalClock = false, motionOffset, motionBlackBackground, expectedFrames }: {
     ordinalClock?: boolean
     motionOffset?: number
     motionBlackBackground?: boolean
+    expectedFrames?: number
   } = {},
 ): Promise<{ head: Uint8Array; chunks: AviChunk[] }> {
   const key = transcodeKey(file, 'effect', vfilter, gop, qscale, ordinalClock, motionOffset ?? null, Boolean(motionBlackBackground))
@@ -167,6 +181,7 @@ async function transcodeToChunks(
       outName,
     ],
     onProgress,
+    expectedFrames,
   )
   const avi = (await ff.readFile(outName)) as Uint8Array
   const parsed = parseAvi(avi)
@@ -226,6 +241,7 @@ async function encodeToMp4(
       videoName,
     ],
     onProgress,
+    preview && composite?.timing ? composite.frameCount : undefined,
   )
 
   const out = (await ff.readFile(videoName)) as Uint8Array
@@ -358,6 +374,7 @@ export async function datamosh(
     (r) => onProgress?.(0.35 + r * 0.2, preparationPhase),
     {
       ordinalClock: Boolean(timeline),
+      expectedFrames: options.preview ? timeline?.timestamps.length : undefined,
       motionOffset: extractingMotion ? motionOffsetFrames(options.intensity) : undefined,
       motionBlackBackground: options.motionBlackBackground,
     },
@@ -379,6 +396,7 @@ export async function datamosh(
   const composite = options.mask || interval || wantComparison
     ? await prepareSelectionComposite(ff, prepared.file, chunks, output, head, maxDim, prepared.color, {
       mask: options.mask, interval, decodePrefix, preview: options.preview, wantComparison,
+      timedOpening: !!timedPreview && trim?.start === 0,
       previewStartTime: options.preview && timeline ? timeline.startTime ?? 0 : undefined,
       timing: timeline && runs ? origins => sectionTiming(timeline, origins, runs) : undefined,
     })

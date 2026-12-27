@@ -30,17 +30,35 @@ function abortError(): DOMException {
   return new DOMException('Preview cancelled', 'AbortError')
 }
 
-function loadCoreURLs(): Promise<{ coreURL: string; wasmURL: string }> {
+// Worker termination settles pending FFmpeg commands, but cannot interrupt a
+// browser file read. Do not let those reads retain the shared media queue.
+export async function waitForRead<T>(read: Promise<T>, signal: AbortSignal): Promise<T> {
+  let cancel!: () => void
+  const cancelled = new Promise<never>((_, reject) => {
+    cancel = () => reject(abortError())
+    if (signal.aborted) cancel()
+    else signal.addEventListener('abort', cancel, { once: true })
+  })
+  try { return await Promise.race([read, cancelled]) }
+  finally { signal.removeEventListener('abort', cancel) }
+}
+
+async function loadCoreURLs(signal?: AbortSignal): Promise<{ coreURL: string; wasmURL: string }> {
   // These two immutable resources can be reused after terminating a worker.
   // Keeping one pair also avoids accumulating new Blob URLs on every edit.
-  coreURLs ??= Promise.all([
+  if (coreURLs) return coreURLs
+  const resources = [
     toBlobURL(`${coreBase}/ffmpeg-core.js`, 'text/javascript'),
     toBlobURL(`${coreBase}/ffmpeg-core.wasm`, 'application/wasm'),
-  ]).then(([coreURL, wasmURL]) => ({ coreURL, wasmURL })).catch((error) => {
+  ]
+  const ready = Promise.all(resources).then(([coreURL, wasmURL]) => ({ coreURL, wasmURL }))
+  coreURLs = signal ? waitForRead(ready, signal) : ready
+  try { return await coreURLs } catch (error) {
+    // A late resource must not become the cached URL for a retry.
     coreURLs = null
+    for (const resource of resources) void resource.then(url => URL.revokeObjectURL(url), () => {})
     throw error
-  })
-  return coreURLs
+  }
 }
 
 /**
@@ -104,7 +122,7 @@ export async function getFFmpeg(): Promise<FFmpeg> {
       for (const handler of logHandlers) handler(message)
     })
     worker.loading = (async () => {
-      const urls = await loadCoreURLs()
+      const urls = await loadCoreURLs(scope?.signal)
       // Cancellation may arrive while resource URLs are still being fetched.
       // Do not recreate the terminated worker when those fetches complete.
       if (worker.terminated) throw abortError()
@@ -113,8 +131,10 @@ export async function getFFmpeg(): Promise<FFmpeg> {
       return worker.ff
     })().catch((error) => {
       if (currentWorker === worker) currentWorker = null
-      worker.terminated = true
-      worker.ff.terminate()
+      if (!worker.terminated) {
+        worker.terminated = true
+        worker.ff.terminate()
+      }
       throw error
     })
   }

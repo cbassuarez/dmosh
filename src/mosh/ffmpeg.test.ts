@@ -119,7 +119,7 @@ describe('FFmpeg job ownership', () => {
     expect(mocks.workers).toHaveLength(1)
   })
 
-  it('does not recreate an aborted loading worker after resource fetching completes', async () => {
+  it('releases a stalled engine fetch and does not recreate its worker after late completion', async () => {
     const resources: Array<(url: string) => void> = []
     mocks.urls.mockImplementation(() => new Promise<string>((resolve) => { resources.push(resolve) }))
     const { getFFmpeg, withFfmpegJob } = await import('./ffmpeg')
@@ -128,10 +128,12 @@ describe('FFmpeg job ownership', () => {
     const rejected = expect(preview).rejects.toMatchObject({ name: 'AbortError' })
     expect(resources).toHaveLength(2)
     controller.abort()
-    resources.forEach((resolve, index) => resolve(`blob:resource-${index}`))
     await rejected
-    expect(mocks.workers[0].load).not.toHaveBeenCalled()
+    mocks.urls.mockImplementation(async (url: string) => `blob:${url}`)
     await withFfmpegJob({ preview: false }, getFFmpeg)
+    resources.forEach((resolve, index) => resolve(`blob:resource-${index}`))
+    await Promise.resolve()
+    expect(mocks.workers[0].load).not.toHaveBeenCalled()
     expect(mocks.workers).toHaveLength(2)
     expect(mocks.workers[1].load).toHaveBeenCalledOnce()
   })

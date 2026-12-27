@@ -1,9 +1,10 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
 import { parseAvi, writeAvi, type AviChunk } from './avi'
+import { inspectFrameTimeline } from './frameTimeline'
 import { BT709_ARGS, execChecked, fitVideoFilter, intraArgs, x264Preset } from './mediaPreparation'
 import { cachedTranscode, storeTranscode, transcodeKey } from './transcodeCache'
 import { frameIsAffected, rasterizeMask, validateMask, type EffectMask, type FrameInterval } from './selection'
-import { FRAME_ORDINAL_ARGS, FRAME_ORDINAL_FILTER, sectionVideoArgs, type sectionTiming } from './sectionTiming'
+import { FRAME_ORDINAL_ARGS, FRAME_ORDINAL_FILTER, matchesPacketTiming, packetTimingArgs, repeatedPictureTiming, sectionVideoArgs, type sectionTiming } from './sectionTiming'
 
 /** Read the actual stream clock, rather than assuming 24/30fps. */
 export function aviVideoLayout(head: Uint8Array): { width: number; height: number; rate: string } {
@@ -50,6 +51,7 @@ interface SelectionCompositeOptions {
   decodePrefix: number
   wantComparison: boolean
   preview?: boolean
+  timedOpening?: boolean
   previewStartTime?: number
   timing?: (origins: number[]) => ReturnType<typeof sectionTiming>
 }
@@ -81,6 +83,24 @@ export async function prepareSelectionComposite(
   if (wholeFrame && !options.wantComparison) return direct
   if (wholeFrame && options.previewStartTime === 0 && output.length === input.length && origins.every((origin, i) => origin === i)) {
     return { ...direct, reference: prepared }
+  }
+  if (options.preview && (input.length >= 300 || options.timedOpening) && wholeFrame && options.previewStartTime === 0 && timing) {
+    const held = repeatedPictureTiming(input.length, origins, timing)
+    if (held) {
+      // The proxy is already H.264 in display order. Remux its clean pictures
+      // without decoding each duplicate. The effect keeps its original clock.
+      await ff.writeFile('clean-source.mp4', new Uint8Array(await prepared.arrayBuffer()))
+      try {
+        await execChecked(ff, ['-i', 'clean-source.mp4', '-an', '-c:v', 'copy', ...packetTimingArgs(held), '-movflags', '+faststart', 'clean-reference.mp4'])
+        const reference = new Blob([(await ff.readFile('clean-reference.mp4') as Uint8Array).slice()], { type: 'video/mp4' })
+        if (matchesPacketTiming(await inspectFrameTimeline(reference), held)) return { ...direct, reference }
+      } catch (error) {
+        // Leave worker recovery and cancellation to the owning job. Ordinary
+        // remux failures fall through to the established frame-by-frame path.
+        if (/memory access out of bounds|terminate|abort/i.test(String(error))) throw error
+      }
+      try { await ff.deleteFile('clean-reference.mp4') } catch { /* There may be no partial output. */ }
+    }
   }
   const cleanFilter = [fitVideoFilter(maxDimension), ...(timing ? [FRAME_ORDINAL_FILTER] : [])].join(',')
   // The clean source is identical for every effect; only its mapping differs.

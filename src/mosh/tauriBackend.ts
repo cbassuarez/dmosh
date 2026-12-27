@@ -62,6 +62,26 @@ function abortError(): DOMException {
   return new DOMException('Render cancelled', 'AbortError')
 }
 
+// Check the staged bytes with the same decoder as desktop exports. A successful
+// import keeps its ID for the first preview, without a second IPC transfer.
+export async function checkNativeSource(file: File, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) throw abortError()
+  const existing = staged.has(file)
+  const pending = stage(file)
+  const id = await pending
+  try {
+    if (signal.aborted) throw abortError()
+    await invoke('check_source', { id })
+    if (signal.aborted) throw abortError()
+  } catch (error) {
+    if (!existing && staged.get(file) === pending) {
+      staged.delete(file)
+      await invoke('release_source', { id }).catch(() => {})
+    }
+    throw error
+  }
+}
+
 export const tauriBackend: MoshBackend = {
   id: 'tauri',
   process: async (inputs, options, onProgress, signal) => {

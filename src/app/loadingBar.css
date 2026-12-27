@@ -1,0 +1,56 @@
+.clip-progress {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 76px;
+  gap: 7px;
+}
+.clip-progress .tabular-nums { min-width: 3ch; text-align: right; }
+.clip-progress .load-track { width: clamp(64px, 15vw, 184px); }
+.m-stage .clip-activity:has(.clip-progress) { flex: 1; }
+.m-stage .clip-progress .load-track { flex: 1; }
+.load-track {
+  --ink: color-mix(in srgb, var(--accent) 76%, white);
+  --rest: #444443;
+  display: block;
+  position: relative;
+  height: 3px;
+  background: var(--rest);
+  pointer-events: none;
+}
+.line-fill {
+  display: block;
+  position: relative;
+  height: 100%;
+  background: var(--ink);
+  transition: width 120ms linear;
+}
+.line-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(3px, 100%);
+  background: #fff;
+}
+.load-track[data-wait] .line-fill {
+  width: 32%;
+  animation: line-sweep 1.95s ease-in-out infinite alternate;
+}
+.load-track[data-wait] .line-fill::after { display: none; }
+@keyframes line-sweep { from { transform: translateX(0); } to { transform: translateX(212.5%); } }
+.line-fill canvas {
+  position: absolute;
+  right: 0;
+  top: -6px;
+  height: 16px;
+  max-width: 100%;
+  image-rendering: pixelated;
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .line-fill { animation: none !important; transition: none; }
+  .line-fill canvas { display: none; }
+  .load-track[data-wait] .line-fill { width: 100%; background: repeating-linear-gradient(120deg, var(--ink) 0 4px, var(--rest) 4px 9px); }
+}
+@media (forced-colors: active) {
+  .load-track { forced-color-adjust: none; --ink: Highlight; --rest: GrayText; }
+}

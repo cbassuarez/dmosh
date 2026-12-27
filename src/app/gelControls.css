@@ -138,14 +138,6 @@
 .gel-export-light .gel-symbol::before { background: linear-gradient(var(--gel-action-ink, #45483f), color-mix(in srgb, var(--gel-action-ink, #45483f) 82%, black)); }
 .gel-export:disabled:not([aria-busy='true']) .gel-symbol::before { background: #82847d; }
 .gel-export-light { position: relative; display: grid; place-items: center; }
-.gel-export-light > * { grid-area: 1 / 1; }
-.gel-export[aria-busy='true'] .gel-symbol { opacity: 0; transition: opacity 140ms ease-in; }
-.gel-export-spinner { color: var(--gel-action-ink, #50524a); }
-@media (prefers-reduced-motion: no-preference) {
-  .gel-export-spinner { animation: gel-spin .9s linear infinite, gel-appear 140ms ease-out both; }
-}
-@keyframes gel-spin { to { transform: rotate(1turn); } }
-@keyframes gel-appear { from { opacity: 0; } }
 
 /* Square latching keys (mask, side-by-side). Same well and cap as Export:
    flush at rest, proud on hover, recessed while latched or pressed. */
@@ -239,7 +231,7 @@
 
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
   .gel-lamp, .gel-export-light .gel-symbol { filter: none !important; }
-  .gel-lamp::before, .gel-tool .gel-symbol, .gel-export[aria-busy='true'] .gel-symbol, .gel-chip,
+  .gel-lamp::before, .gel-tool .gel-symbol, .gel-chip,
   .gel-check, .gel-check::before, .editor-workspace .section-options input, .editor-workspace .section-options input::before,
   .gel-effect-cap, .gel-export-cap, .gel-key-cap { transition: none; }
   .editor-workspace .dmosh-range::-webkit-slider-thumb { transition: none; }

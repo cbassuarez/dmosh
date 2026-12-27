@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { LoaderCircle } from 'lucide-react'
 import type { MoshEffect, MoshOptions, Range } from '../mosh/datamosh'
 import { processMoshQueued } from '../mosh/processQueue'
 import { getComparisonNote, getRenderReference } from '../mosh/renderArtifacts'
@@ -40,6 +39,8 @@ interface Props {
   active?: boolean
   comparisonEnabled?: boolean
   preparingSource?: boolean
+  opening?: { start: number; end: number }
+  onOpeningSettled?: () => void
   onLifecycleChange?: (lifecycle: PreviewLifecycle) => void
   /** Duration of the preview on screen, or null while none is current. */
   onPreviewLength?: (seconds: number | null) => void
@@ -53,6 +54,7 @@ interface Props {
 
 interface PreviewJob {
   key: string
+  openingKey?: string
   inputs: File[]
   options: MoshOptions
   sourceStart?: number
@@ -91,6 +93,8 @@ export default function EffectPreview({
   active = true,
   comparisonEnabled = true,
   preparingSource = false,
+  opening,
+  onOpeningSettled,
   onLifecycleChange,
   onPreviewLength,
   aspectRatio,
@@ -114,6 +118,7 @@ export default function EffectPreview({
   const currentAspectRatio = useRef(aspectRatio)
   currentAspectRatio.current = aspectRatio
 
+  const openingOnly = !!opening && preparingSource
   const job = useMemo<PreviewJob | null>(() => {
     if (effect === 'transition' && !clipB) return null
     const options: MoshOptions = {
@@ -127,18 +132,24 @@ export default function EffectPreview({
       dropI, dropP, repeat,
     }
     const inputs = effect === 'transition' ? [clipA, clipB!] : [clipA]
+    const openingOptions = opening && { ...options, frameRange: undefined, trim: opening }
+    const requested = openingOnly && openingOptions ? openingOptions : options
     return {
-      key: renderKey(inputs, options),
+      key: renderKey(inputs, requested),
+      openingKey: openingOptions ? renderKey(inputs, openingOptions) : undefined,
       inputs,
-      options,
+      options: requested,
       sourceStart: sectionStart ?? options.trim?.start,
     }
-  }, [clipA, clipB, compression, motionBlackBackground, dropI, dropP, effect, intensity, range, frameRange, trimToFrameRange, sectionStart, mask, repeat, seed, trim])
+  }, [clipA, clipB, compression, motionBlackBackground, dropI, dropP, effect, intensity, range, frameRange, trimToFrameRange, sectionStart, mask, repeat, seed, trim, openingOnly, opening])
   const currentJob = useRef(job)
   currentJob.current = job
   const lifecycle = !shouldRun || !job ? IDLE
     : preview.jobKey !== job.key || preview.retry !== retry || preview.status === 'idle' ? PREPARING : preview
   useEffect(() => { onLifecycleChange?.(lifecycle) }, [lifecycle, onLifecycleChange])
+  useEffect(() => {
+    if (openingOnly && (lifecycle.status === 'done' || lifecycle.status === 'error')) onOpeningSettled?.()
+  }, [openingOnly, lifecycle.status, onOpeningSettled])
 
   useEffect(() => {
     const cache = recent.current
@@ -256,26 +267,22 @@ export default function EffectPreview({
   }
   const sourcePair: PreviewPair = { key: `source:${sourceUrl}`, referenceUrl: sourceUrl, referenceTrim: trim, sourceStart: trim?.start ?? 0, aspectRatio, referenceLabel: effect === 'transition' ? 'Original A' : undefined }
   const shown = completed ?? sourcePair
-  const updating = lifecycle.status === 'working'
-  const failure = lifecycle.status === 'error'
-  const loading = updating || (active && preparingSource)
-  // Until the current recipe's preview is decoded, nothing on screen may claim
-  // its length or speed: the picture dims, holds and the clock blanks.
-  const busy = loading && !failure
+  const failure = lifecycle.status === 'error' && !openingOnly
+  // Only play the source or an explicitly labelled opening for this exact
+  // recipe. Stale previews must still pause and blank their clocks on edits.
+  const showingOpening = !!completed && completed.key === job?.openingKey
+  const showOriginal = !completed && !!opening
+  const busy = !showOriginal && !showingOpening && (lifecycle.status === 'working' || (active && preparingSource && !failure))
   useEffect(() => { if (busy) onPreviewLength?.(null) }, [busy, onPreviewLength])
-  const stageMessage = updating ? (completed ? 'Rendering new preview' : 'Preparing preview')
-    : active && preparingSource ? 'Preparing clip'
-    : active && !job ? `Load clip B for preview.${completed ? ' Showing previous result.' : ''}`
-    : !failure && !comparisonEnabled && !completed ? 'Waiting for preview' : ''
-  const note = comparisonEnabled && completed?.comparisonNote
+  // The editor readout owns progress. Keep the picture clear except for
+  // failures and notes explaining the footage that's actually on screen.
+  const note = active && !job && completed ? 'Showing previous result.' : comparisonEnabled && completed?.comparisonNote
   return (
     <div className="effect-preview">
-      <PreviewComparison pair={shown} pendingPair={pending} active={active} busy={busy} comparisonEnabled={comparisonEnabled}
+      <PreviewComparison pair={shown} pendingPair={pending} active={active} busy={busy} comparisonEnabled={showOriginal || comparisonEnabled}
+        resultLabel={showingOpening ? 'Opening preview' : 'Preview'}
         seekTime={seekTime === undefined ? undefined : Math.max(0, seekTime - (shown.sourceStart ?? shown.referenceTrim?.start ?? 0))}
-        stageOverlay={stageMessage ? <div className={`effect-preview-activity${!comparisonEnabled && !completed ? ' effect-preview-activity-empty' : ''}`} role={loading || !job ? 'status' : undefined}>
-          {loading && <LoaderCircle size={13} className="effect-preview-spinner" aria-hidden="true" />}
-          {stageMessage}
-        </div> : (failure || note) ? <div className="effect-preview-activity effect-preview-status">
+        stageOverlay={!busy && (failure || note) ? <div className="effect-preview-activity effect-preview-status">
           <span title={failure ? lifecycle.error ?? undefined : undefined} role={failure ? 'alert' : undefined}>{failure ? `${lifecycle.error}${completed ? ' · showing previous result' : ''}` : note}</span>
           {failure && <button type="button" onClick={() => setRetry((value) => value + 1)}>Retry preview</button>}
         </div> : undefined}

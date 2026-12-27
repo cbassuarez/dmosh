@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Download, RotateCcw, Dices, AlertTriangle, ArrowLeft, X, Github, Info, Heart, LoaderCircle } from 'lucide-react'
+import { Download, RotateCcw, Dices, AlertTriangle, ArrowLeft, X, Github, Info, Heart } from 'lucide-react'
+import { ActivityReadout, type Readout } from './ActivityReadout'
 import type { MoshEffect, MoshOptions } from '../mosh/datamosh'
 import { CODEC_COMPRESSION, usesCodecCompression } from '../mosh/codecCompression'
 import type { EffectMask, FrameInterval } from '../mosh/selection'
 import type { FrameTimeline } from '../mosh/frameTimeline'
 import { inspectSourceTimeline } from '../mosh/sourceFrames'
+import { inspectInBackground, openingPlan, openingWindow } from './openingPreview'
 import { getRenderReference } from '../mosh/renderArtifacts'
 import MaskEditor from './MaskEditor'
 import EffectPreview, { type PreviewLifecycle } from './EffectPreview'
@@ -30,15 +32,10 @@ import { useMobileLayout, useUniformFit, type MobileTab } from './mobileLayout'
 import { effectValueText } from './effectControls'
 import { MoshSprite } from './sprite/MoshSprite'
 import { loadTransitionExample } from './transitionExample'
+import { useClipImport, videoAccept } from './useClipImport'
 
 type Status = 'idle' | 'choosing' | 'working' | 'saving' | 'done' | 'error'
 type View = 'preview' | 'b' | 'output' | 'kept' | 'compare'
-
-interface Readout {
-  message: string
-  busy?: boolean
-  progress?: number
-}
 
 interface EffectDef {
   id: MoshEffect
@@ -178,7 +175,6 @@ function ExportKey({ disabled, busy, label, desktop, light, onActivate, compact 
     <span className="gel-export-cap">
       <span className="gel-export-light" aria-hidden="true">
         <span ref={light} className={`gel-symbol gel-symbol-on ${desktop ? 'gel-send' : 'gel-download'}`} />
-        {busy && <LoaderCircle size={14} className="gel-export-spinner" />}
       </span>
       <span className={compact ? 'sr-only' : undefined}>{label}{desktop && label === 'Export' && <span aria-hidden="true">…</span>}</span>
     </span>
@@ -230,7 +226,9 @@ export default function MoshApp() {
   const activeMotionBlackBackground = effect === 'motionExtraction' ? motionBlackBackground : undefined
   const [frameSelection, setFrameSelection] = useState<FrameInterval>()
   const [trimSection, setTrimSection] = useState(false)
-  const [sourceFrames, setSourceFrames] = useState<{ file: File; timeline?: FrameTimeline; error?: string; phase?: string }>()
+  const [sourceFrames, setSourceFrames] = useState<{ file: File; timeline?: FrameTimeline; error?: string; phase?: string; progress?: number; stalled?: boolean }>()
+  const [openingStarted, setOpeningStarted] = useState<File>()
+  const [openingReady, setOpeningReady] = useState<File>()
   const [mask, setMask] = useState<EffectMask>()
   const [maskEnabled, setMaskEnabled] = useState(false)
   const [maskOpen, setMaskOpen] = useState(false)
@@ -251,7 +249,8 @@ export default function MoshApp() {
   const [currentTake, setCurrentTake] = useState<Take | null>(null)
   const [keptTake, setKeptTake] = useState<Take | null>(null)
   const [view, setView] = useState<View>('preview')
-  const [sourceInfo, setSourceInfo] = useState<MediaInfo | null>(null)
+  const [metadata, setMetadata] = useState<{ file: File; info: MediaInfo | null }>()
+  const sourceInfo = metadata?.file === clipA ? metadata.info : null
   const takeNumber = useRef(0)
   const takeUrls = useRef(new Set<string>())
   const mounted = useRef(true)
@@ -320,14 +319,23 @@ export default function MoshApp() {
     }
   }, [example])
 
-  function chooseSource(slot: 'A' | 'B', file: File) {
+  function chooseSource(slot: 'A' | 'B', file: File, timeline?: FrameTimeline) {
     if (updateInstallingNow() || activityRef.current.exporting) return
     // Picking either input supersedes the pending sample pair immediately.
     sampleRequest.current?.abort()
     setExample('idle')
     setSampleBusy(false)
     if (slot === 'A') {
+      // A prechecked timeline is already usable on the first render. Never
+      // apply the previous video's frame indices or mask to that first render.
+      setFrameSelection(undefined)
+      setTrimSection(false)
+      setMask(undefined)
+      setMaskEnabled(false)
+      setPreviewSeek(undefined)
+      setView('preview')
       setClipA(file)
+      setSourceFrames(timeline ? { file, timeline } : undefined)
       setMobileTab('effect')
     } else setClipB(file)
   }
@@ -359,14 +367,28 @@ export default function MoshApp() {
   }, [monitorRatio])
   const dockSection = roomForTimeline && view === 'preview'
   const frameError = sourceInspection?.error
-  const readingFrames = !!clipA && !needsTwo && !frameTimeline && !frameError
-  const ready = clipA != null && (needsTwo ? clipB != null : !readingFrames)
+  const stalled = !needsTwo && sourceInspection?.stalled
+  const readingFrames = !!clipA && !needsTwo && !frameTimeline && !frameError && !stalled
+  const planOpening = !isDesktop && !import.meta.env.VITE_MOSH_SERVER && !!clipA && clipA.size >= 4 * 1024 * 1024
+  const opening = useMemo(() => planOpening ? openingWindow(sourceInfo) : undefined, [planOpening, sourceInfo])
+  const plan = useMemo(() => opening && clipA ? openingPlan(opening, () => setOpeningReady(clipA)) : undefined, [clipA, opening])
+  const waitForMetadata = readingFrames && planOpening && metadata?.file !== clipA
+  const waitForOpening = readingFrames && !!opening && openingStarted !== clipA
+  const ready = clipA != null && !stalled && (needsTwo ? clipB != null : !readingFrames)
   const working = status === 'working'
   const saving = status === 'saving'
   const choosing = status === 'choosing'
   const exporting = working || saving || choosing
-  const controlsDisabled = exporting || updates.installing
-  const maskDisabled = !clipA || readingFrames || controlsDisabled
+  const imports = useClipImport({
+    A: clipA, B: clipB, transition: needsTwo,
+    modal: startOpen || desktopOpen || maskOpen,
+    busy: () => activityRef.current.exporting || updateInstallingNow(),
+    commit: chooseSource,
+  })
+  const { replacement, finishReplacement, cancel: cancelImport } = imports
+  const [replacementPhase, setReplacementPhase] = useState<Readout>({ message: 'Preparing clip' })
+  const controlsDisabled = exporting || updates.installing || !!replacement
+  const maskDisabled = !clipA || readingFrames || !!stalled || controlsDisabled
 
   const urlA = useMemo(() => (clipA ? URL.createObjectURL(clipA) : null), [clipA])
   const urlB = useMemo(() => (clipB ? URL.createObjectURL(clipB) : null), [clipB])
@@ -388,38 +410,82 @@ export default function MoshApp() {
   }, [])
   useEffect(() => {
     let cancelled = false
-    setSourceInfo(null)
+    setMetadata(undefined)
+    setOpeningStarted(undefined)
+    setOpeningReady(undefined)
     setView('preview')
     setPreviewSeek(undefined)
     setPreviewLifecycle(undefined)
-    setSourceFrames(undefined)
+    setSourceFrames(value => value?.file === clipA ? value : undefined)
     setFrameSelection(undefined)
     setTrimSection(false)
     setMask(undefined)
     setMaskEnabled(false)
     setMaskOpen(false)
+    // Metadata is an optional hint. A slow container probe must never block import.
+    const timeout = clipA && planOpening ? setTimeout(() => {
+      cancelled = true
+      setMetadata({ file: clipA, info: null })
+    }, 2500) : undefined
     if (clipA) void inspectMedia(clipA).then((info) => {
-      if (!cancelled) setSourceInfo(info)
+      clearTimeout(timeout)
+      if (!cancelled) setMetadata({ file: clipA, info })
     })
-    return () => { cancelled = true }
-  }, [clipA])
+    return () => { cancelled = true; clearTimeout(timeout) }
+  }, [clipA, planOpening])
+
+  const finishOpening = useCallback(() => {
+    plan?.finish()
+    if (clipA) setOpeningStarted(clipA)
+  }, [clipA, plan])
 
   useEffect(() => {
-    if (!clipA || needsTwo) return
+    if (!opening || !waitForOpening) return
+    // A missing media event on the optional opening must not gate the full clip.
+    const timeout = setTimeout(finishOpening, 12_000)
+    return () => clearTimeout(timeout)
+  }, [opening, waitForOpening, finishOpening])
+
+  useEffect(() => {
+    // Inspect every web source here. Only an occupied slot needs the previous
+    // clip kept in place until its replacement has been read successfully.
+    const file = replacement?.file ?? clipA
+    if (!file || (!replacement && (needsTwo || frameTimeline || waitForMetadata || stalled))) return
     const controller = new AbortController()
-    const updatePhase = (phase: string) => {
-      if (controller.signal.aborted) return
-      setSourceFrames(current => current?.file === clipA && (current.timeline || current.phase === phase)
-        ? current : { file: clipA, phase })
+    const { signal } = controller
+    const updatePhase = (phase: string, ratio?: number) => {
+      if (signal.aborted) return
+      const progress = ratio == null ? undefined : Math.floor(ratio * 1000) / 1000
+      if (replacement) setReplacementPhase({ message: phase, progress })
+      else setSourceFrames(current => current?.file === file && (current.timeline || (current.phase === phase && current.progress === progress))
+        ? current : { file, phase, progress })
     }
-    updatePhase('Waiting to inspect clip')
-    void inspectSourceTimeline(clipA, controller.signal, updatePhase).then(timeline => {
-      if (!controller.signal.aborted) setSourceFrames({ file: clipA, timeline })
-    }).catch((e: unknown) => {
-      if (!controller.signal.aborted) setSourceFrames({ file: clipA, error: e instanceof Error ? e.message : 'Could not read frame timestamps.' })
+    const inspect = async () => {
+      if (isDesktop && replacement) {
+        updatePhase('Preparing clip')
+        const { checkNativeSource } = await import('../mosh/tauriBackend')
+        await checkNativeSource(file, signal)
+        if (!signal.aborted) finishReplacement(replacement, {})
+        return
+      }
+      const background = replacement ? file.size >= 4 * 1024 * 1024 : !!plan
+      updatePhase('Preparing clip')
+      const timeline = background ? await inspectInBackground(file, signal, updatePhase, replacement ? undefined : plan)
+        : await inspectSourceTimeline(file, signal, updatePhase)
+      if (signal.aborted) return
+      if (replacement) {
+        const playable = timeline.timestamps.length >= 2 && timeline.endTime > 0 && timeline.width > 0 && timeline.height > 0
+        finishReplacement(replacement, playable ? { timeline } : null)
+      } else setSourceFrames({ file, timeline })
+    }
+    void inspect().catch((e: unknown) => {
+      if (signal.aborted) return
+      if (replacement) finishReplacement(replacement, null)
+      else if ((e instanceof Error || e instanceof DOMException) && e.name === 'SourceStalledError') setSourceFrames({ file, stalled: true })
+      else setSourceFrames({ file, error: e instanceof Error ? e.message : 'Could not read frame timestamps.' })
     })
     return () => controller.abort()
-  }, [clipA, needsTwo])
+  }, [clipA, needsTwo, frameTimeline, replacement, finishReplacement, isDesktop, waitForMetadata, plan, stalled])
   const frameCount = frameTimeline?.timestamps.length ?? 0
   const frameRange = useMemo(() => frameSelection ?? { in: 0, out: frameCount }, [frameSelection, frameCount])
   const hasSection = frameRange.in > 0 || frameRange.out < frameCount
@@ -465,11 +531,13 @@ export default function MoshApp() {
   if (working) readout = { message: phase === 'done' ? 'Finishing export' : `Rendering export · ${phase}`, busy: true, progress }
   else if (choosing) readout = { message: 'Choose an export location' }
   else if (saving) readout = { message: 'Saving export', busy: true }
-  else if (readingFrames && sourceInspection?.phase === 'Waiting to inspect clip' && previewLifecycle?.status === 'working') {
-    const { phase, progress } = previewLifecycle
-    readout = { message: !phase || phase === 'preparing preview' ? 'Preparing opening frames' : `Opening frames · ${phase}`, busy: true, progress }
+  else if (replacement) readout = { ...replacementPhase, busy: true, cancel: cancelImport }
+  else if (stalled) readout = { message: 'Clip preparation stalled', retry: () => setSourceFrames(undefined) }
+  else if (waitForOpening && opening) readout = { message: 'Rendering opening frames', busy: true }
+  else if (readingFrames) readout = {
+    message: opening && sourceInspection?.phase === 'Preparing clip' ? 'Preparing full clip' : sourceInspection?.phase ?? 'Preparing clip',
+    busy: true, progress: sourceInspection?.progress,
   }
-  else if (readingFrames) readout = { message: sourceInspection?.phase ?? 'Preparing clip', busy: true }
   else if (view === 'preview' && clipA && needsTwo && !clipB) readout = { message: 'Waiting for clip B' }
   else if (view === 'preview' && clipA && previewLifecycle?.status === 'working') {
     const { phase, progress } = previewLifecycle
@@ -477,10 +545,10 @@ export default function MoshApp() {
   } else if (view === 'preview' && clipA && previewLifecycle?.status === 'error') readout = { message: 'Preview unavailable' }
   else if (showingExport) readout = { message: resultSaved ? (isDesktop ? 'Export saved' : 'Download started') : 'Export ready' }
   else if (canExport) readout = { message: isDesktop ? 'Ready to export' : 'Ready to download' }
-  const exportHint = existingTake || example === 'loading' || example === 'failed' ? undefined : !clipA ? 'load a clip to begin' : needsTwo && !clipB ? 'load clip B to begin' : undefined
+  const exportHint = existingTake || example === 'loading' || example === 'failed' ? undefined : !clipA ? 'load a clip to begin' : needsTwo && !clipB && view !== 'preview' ? 'load clip B to begin' : undefined
 
   async function exportResult() {
-    if (!canExport || activityRef.current.exporting || updateInstallingNow()) return
+    if (!canExport || imports.active || activityRef.current.exporting || updateInstallingNow()) return
     flashGel(exportLightRef.current)
     activityRef.current.exporting = true
     setError(null)
@@ -579,17 +647,22 @@ export default function MoshApp() {
   const actionsRef = useRef({ export: () => {}, open: () => {}, check: () => {} })
   actionsRef.current = {
     export: () => { if (!startOpen && !maskOpen && !desktopOpen) void exportResult() },
-    open: () => { if (!maskOpen) openFilePicker() },
+    open: () => { if (!maskOpen && !imports.active && !desktopOpen && !startOpen) openFilePicker() },
     check: updates.check,
   }
 
   // Keyboard shortcuts in the browser (desktop uses the native menu accelerators).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (replacement && e.key === 'Escape') {
+        e.preventDefault()
+        cancelImport()
+        return
+      }
       if (!(e.metaKey || e.ctrlKey)) return
       const k = e.key.toLowerCase()
       if (isDesktop && k !== 'enter') return // Native menus own Save and Open.
-      if ((startOpen || maskOpen) && ['enter', 's', 'o'].includes(k)) {
+      if ((startOpen || maskOpen || desktopOpen || imports.active) && ['enter', 's', 'o'].includes(k)) {
         e.preventDefault()
         return
       }
@@ -603,7 +676,7 @@ export default function MoshApp() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isDesktop, startOpen, maskOpen])
+  }, [isDesktop, startOpen, maskOpen, desktopOpen, imports.active, replacement, cancelImport])
 
   // Native menu events (desktop).
   useEffect(() => {
@@ -654,7 +727,9 @@ export default function MoshApp() {
         aspectRatio={previewRatio}
         seekTime={previewSeek} active={view === 'preview'}
         comparisonEnabled={comparisonEnabled} preparingSource={readingFrames} onLifecycleChange={setPreviewLifecycle}
-        enabled={!controlsDisabled && !maskOpen && !readingFrames} />
+        opening={needsTwo || hasSection || activeMask || frameError ? undefined : opening}
+        onOpeningSettled={finishOpening}
+        enabled={!controlsDisabled && !maskOpen && !stalled && (!readingFrames || (!!opening && openingReady === clipA))} />
     </div>}
     {view === 'compare' && currentTake && keptTake && currentTake.id !== keptTake.id ? (
       <div className="h-full min-h-0 w-full p-3"><TakeComparison key={`${currentTake.id}:${keptTake.id}`} current={currentTake} kept={keptTake} /></div>
@@ -673,7 +748,7 @@ export default function MoshApp() {
       <div className="text-center text-xs text-neutral-500">
         <MoshSprite />
         <div className="mt-4 text-neutral-300">no clip loaded</div>
-        <div className="text-[11px] text-neutral-500">{mobile ? 'choose a video below' : 'drop a video into the source panel'}</div>
+        <div className="text-[11px] text-neutral-500">{mobile ? 'choose a video below' : 'drop a video anywhere'}</div>
         {!isDesktop && <button type="button" onClick={() => setStartOpen(true)} className="mt-2 min-h-10 text-[11px] text-neutral-400 underline underline-offset-4 hover:text-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-400">Getting started</button>}
       </div>
     ) : null}
@@ -765,7 +840,7 @@ export default function MoshApp() {
   }, [])
 
   async function loadSample() {
-    if (sampleBusy || example === 'loading' || activityRef.current.exporting) return
+    if (imports.active || sampleBusy || example === 'loading' || activityRef.current.exporting) return
     if (example === 'failed') {
       setExample('loading')
       return
@@ -805,14 +880,14 @@ export default function MoshApp() {
     const takeOnScreen = !rendering && showingExport ? selectedTake : null
     const panelSize = rendering || takeOnScreen || tab === 'clip' || tab === 'section' ? 'fit' : tab === 'effect' || tuneTall ? 'tall' : 'half'
     const settingText = getEffectSetting(effect, effectValues[effect])
-    const exportKey = <ExportKey compact disabled={!canExport || controlsDisabled} busy={exporting || (!existingTake && readingFrames)}
-      desktop={false} light={exportLightRef} onActivate={exportResult} label={working ? 'Rendering…' : !existingTake && readingFrames ? 'Preparing clip…' : `${exportLabel} MP4`} />
+    const exportKey = <ExportKey compact disabled={!canExport || controlsDisabled} busy={exporting}
+      desktop={false} light={exportLightRef} onActivate={exportResult} label={working ? 'Rendering…' : `${exportLabel} MP4`} />
     const clipPanel = !clipA
       ? <EmptyClipPanel onSample={() => void loadSample()} sampleBusy={sampleBusy || example === 'loading'} links={{ about: '/about/', buy: '/buy/', transition: '/datamosh-transition/' }}
-          picker={<VideoPickButton inputRef={sourcePickerRef} disabled={controlsDisabled} onFile={file => chooseSource('A', file)} />} />
+          picker={<VideoPickButton inputRef={sourcePickerRef} disabled={controlsDisabled} onFile={file => imports.pick('A', file)} />} />
       : <div className="m-pad space-y-3">
-          <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={file => chooseSource('A', file)} onClear={() => setClipA(null)} disabled={controlsDisabled} />
-          {needsTwo && <DropRow file={clipB} label="B" onFile={file => chooseSource('B', file)} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
+          <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={file => imports.pick('A', file)} onClear={() => setClipA(null)} disabled={controlsDisabled} />
+          {needsTwo && <DropRow file={clipB} label="B" onFile={file => imports.pick('B', file)} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
           {sizeWarning && <p className="flex items-center gap-1.5 text-[11px] text-amber-600"><AlertTriangle size={11} /> large file — phone browsers prefer under 40&nbsp;MB</p>}
           {sourceInfo && <p className="font-mono text-xs leading-relaxed text-neutral-500">{describeMedia(sourceInfo)}</p>}
           <div className="flex min-h-11 items-center justify-between">
@@ -824,7 +899,7 @@ export default function MoshApp() {
     const tunePanel = <div className="m-tune">
       <TuneHeader effect={effect} name={def.name} blurb={def.blurb} value={effectValues[effect]} blackBackground={motionBlackBackground}
         transitionExample={example === 'ready' && needsTwo && !!clipB} onChange={() => setMobileTab('effect')} />
-      {needsTwo && !clipB && <div className="mb-3"><DropRow file={clipB} label="B" onFile={file => chooseSource('B', file)} onClear={() => setClipB(null)} disabled={controlsDisabled} /></div>}
+      {needsTwo && !clipB && <div className="mb-3"><DropRow file={clipB} label="B" onFile={file => imports.pick('B', file)} onClear={() => setClipB(null)} disabled={controlsDisabled} /></div>}
       <div className="m-stack">
         <EffectControl effect={effect} value={effectValues[effect]} disabled={controlsDisabled} onChange={(value) => setEffectValues((current) => ({ ...current, [effect]: value }))} />
         {parameterExtras}
@@ -882,7 +957,7 @@ export default function MoshApp() {
               {currentTake && <Tab active={view === 'output'} onClick={() => setView('output')}>take {currentTake.id}</Tab>}
               {keptTake && keptTake.id !== currentTake?.id && <Tab active={view === 'kept'} onClick={() => setView('kept')}>kept {keptTake.id}</Tab>}
             </div>
-            <ActivityReadout value={readout} />
+            <ActivityReadout value={rendering ? undefined : readout} />
             {error && <span className="flex items-center gap-1.5 text-[11px] text-red-400"><AlertTriangle size={12} /> {error}</span>}
           </div>
         </main>
@@ -893,6 +968,7 @@ export default function MoshApp() {
         </section>
         <MobileDock tab={tab} disabledTabs={disabledTabs} busy={rendering} exportKey={exportKey}
           onTab={next => { setMobileTab(next); if (showingExport) setView('preview') }} />
+        {imports.ui}
         {startOpen && <StartModal onClose={closeStart} />}
         {maskOpen && clipA && <MaskEditor file={clipA} value={mask} onChange={value => { setMask(value); setMaskEnabled(!!value && (!mask || maskEnabled)) }} onClose={() => setMaskOpen(false)} />}
       </div>
@@ -971,8 +1047,8 @@ export default function MoshApp() {
         <aside ref={sidebarRef} className="editor-inspector min-h-0 overflow-y-auto border-neutral-200 bg-white">
           <Section title="Source">
             <div className="space-y-2">
-              <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={file => chooseSource('A', file)} onClear={() => setClipA(null)} disabled={controlsDisabled} />
-              {needsTwo && <DropRow file={clipB} label="B" onFile={file => chooseSource('B', file)} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
+              <DropRow pickerRef={sourcePickerRef} file={clipA} label={needsTwo ? 'A' : 'clip'} onFile={file => imports.pick('A', file)} onClear={() => setClipA(null)} disabled={controlsDisabled} />
+              {needsTwo && <DropRow file={clipB} label="B" onFile={file => imports.pick('B', file)} onClear={() => setClipB(null)} disabled={controlsDisabled} />}
             </div>
             {sizeWarning && (
               <p className="mt-2 flex items-center gap-1.5 text-[11px] text-amber-600">
@@ -981,7 +1057,6 @@ export default function MoshApp() {
             )}
             {sourceInfo && <p className="mt-2 font-mono text-xs leading-relaxed text-neutral-500">{describeMedia(sourceInfo)}</p>}
             {!dockSection && sectionControl}
-            {readingFrames && <p role="status" className="mt-2 text-xs text-neutral-500">Reading source frame timestamps…</p>}
             {!needsTwo && frameError && <p role="status" className="mt-2 text-xs text-neutral-500">Section unavailable. {frameError}</p>}
           </Section>
 
@@ -1102,9 +1177,9 @@ export default function MoshApp() {
             ) : null}
             {(license.mode !== 'expired' || existingTake) && (
               <>
-                <ExportKey disabled={!canExport || controlsDisabled} busy={exporting || (!existingTake && readingFrames)}
+                <ExportKey disabled={!canExport || controlsDisabled} busy={exporting}
                   desktop={isDesktop} light={exportLightRef} onActivate={exportResult}
-                  label={working ? 'Rendering…' : saving ? 'Saving…' : choosing ? 'Choose location…' : !existingTake && readingFrames ? 'Preparing clip…' : exportLabel} />
+                  label={working ? 'Rendering…' : saving ? 'Saving…' : choosing ? 'Choose location…' : exportLabel} />
                 {exportHint && <p className="mt-2 text-center text-[11px] text-neutral-500">{exportHint}</p>}
                 {license.mode === 'trial' && (
                   <p className="mt-2 text-center text-[10px] text-neutral-400">
@@ -1125,10 +1200,11 @@ export default function MoshApp() {
         </main>
       </div>
 
+      {imports.ui}
       {desktopOpen && <AboutModal version={releaseVersion} onClose={() => setDesktopOpen(false)} />}
       {startOpen && <StartModal onClose={closeStart} />}
       {maskOpen && clipA && <MaskEditor file={clipA} value={mask} onChange={value => { setMask(value); setMaskEnabled(!!value && (!mask || maskEnabled)) }} onClose={() => setMaskOpen(false)} />}
-      <EffectDemo containerRef={sidebarRef} effectValues={effectValues} compression={compression} motionBlackBackground={motionBlackBackground} disabled={mobile || controlsDisabled || startOpen || maskOpen || desktopOpen} />
+      <EffectDemo containerRef={sidebarRef} effectValues={effectValues} compression={compression} motionBlackBackground={motionBlackBackground} disabled={mobile || controlsDisabled || imports.active || startOpen || maskOpen || desktopOpen} />
     </div>
   )
 }
@@ -1138,18 +1214,6 @@ function getEffectSetting(effect: MoshEffect, value: number) {
 }
 
 /* ---------- primitives ---------- */
-
-function ActivityReadout({ value }: { value?: Readout }) {
-  const progress = value?.progress
-  const percent = progress !== undefined && progress > 0 && progress < 1 ? Math.round(progress * 100) : undefined
-  return (
-    <div className={value ? 'flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-neutral-300' : 'sr-only'}>
-      {value?.busy && <LoaderCircle size={12} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" />}
-      <span role="status" aria-label="Editor activity" className="min-w-0">{value?.message}</span>
-      {percent !== undefined && <span role="progressbar" aria-label="Processing progress" aria-valuenow={percent} className="tabular-nums text-neutral-400">{percent}%</span>}
-    </div>
-  )
-}
 
 function AboutModal({ version, onClose }: { version: string; onClose: () => void }) {
   return (
@@ -1267,28 +1331,16 @@ function Tab({ active, onClick, children }: { active: boolean; onClick: () => vo
 
 function DropRow({ file, label, onFile, onClear, disabled, pickerRef }: { file: File | null; label: string; onFile: (f: File) => void; onClear: () => void; disabled?: boolean; pickerRef?: React.Ref<HTMLInputElement> }) {
   const inputId = useId()
-  const [over, setOver] = useState(false)
-  const [fileError, setFileError] = useState<string | null>(null)
-  const take = (files: FileList | null) => {
-    const f = files?.[0]
-    if (disabled || !f) return
-    if (!f.type.startsWith('video/') && !/\.(mp4|mov|m4v|webm|avi|mkv|mpg|mpeg|mts|m2ts|3gp)$/i.test(f.name)) {
-      setFileError('Choose a video file, such as MP4, MOV or WebM.')
-      return
-    }
-    setFileError(null)
-    onFile(f)
-  }
-
   return (
     <div>
-      <div className="relative focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-neutral-600"
-        onDragOver={(e) => { e.preventDefault(); if (!disabled) setOver(true) }}
-        onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files) }}>
-        <input ref={pickerRef} id={inputId} type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.avi,.mkv,.mpg,.mpeg,.mts,.m2ts,.3gp" aria-label={label === 'clip' ? 'Browse video' : `Browse clip ${label}`} disabled={disabled}
+      <div data-clip-slot={label === 'B' ? 'B' : 'A'} className="relative focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-neutral-600">
+        <input ref={pickerRef} id={inputId} type="file" accept={videoAccept} aria-label={label === 'clip' ? 'Browse video' : `Browse clip ${label}`} disabled={disabled}
           className={file ? 'sr-only' : 'absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed'}
-          onChange={(e) => { take(e.currentTarget.files); e.currentTarget.value = '' }} />
+          onChange={event => {
+            const picked = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            if (picked && !disabled) onFile(picked)
+          }} />
         {file ? <div className="flex items-center gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-2">
         <span className="font-mono text-[10px] text-neutral-400">{label}</span>
         <label htmlFor={inputId} className="min-w-0 flex-1 cursor-pointer" title="Choose a different video">
@@ -1300,13 +1352,12 @@ function DropRow({ file, label, onFile, onClear, disabled, pickerRef }: { file: 
             <X size={13} />
           </button>
         )}
-        </div> : <div aria-hidden="true" style={over ? { borderColor: 'var(--accent)' } : undefined}
-          className={['flex w-full items-center gap-2 rounded-md border border-dashed px-2.5 py-3 text-left text-[12px] transition-colors', disabled ? 'opacity-40' : '', over ? 'bg-neutral-50' : 'border-neutral-300 text-neutral-500 hover:border-neutral-400'].join(' ')}>
+        </div> : <div aria-hidden="true"
+          className={['flex w-full items-center gap-2 rounded-md border border-dashed px-2.5 py-3 text-left text-[12px] transition-colors', disabled ? 'opacity-40' : '', 'border-neutral-300 text-neutral-500 hover:border-neutral-400'].join(' ')}>
           <span className="font-mono text-[10px] text-neutral-400">{label}</span>
           <span className="text-neutral-500">drop a video or browse</span>
         </div>}
       </div>
-      {fileError && <p role="alert" className="mt-2 text-xs text-red-600">{fileError}</p>}
     </div>
   )
 }

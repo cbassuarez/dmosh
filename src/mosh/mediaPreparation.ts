@@ -1,5 +1,5 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
-import { onFfmpegLog, onFfmpegProgress } from './ffmpeg'
+import { onFfmpegLog, onFfmpegProgress, waitForRead } from './ffmpeg'
 import type { AudioSpan } from './sectionTiming'
 import { clearTranscodes } from './transcodeCache'
 
@@ -14,6 +14,7 @@ const MAX_CACHE_BYTES = 40 * 1024 * 1024
 const MAX_CACHE_ENTRIES = 2
 const CACHE_TTL_MS = 10 * 60 * 1000
 export const PREVIEW_MAX_DIMENSION = 360
+export const MAX_BACKGROUND_BYTES = 128 * 1024 * 1024
 const identities = new WeakMap<File, number>()
 let nextIdentity = 0
 const cache = new Map<string, { source: PreparedSource; touched: number }>()
@@ -89,6 +90,19 @@ function pruneCache(now: number): void {
 
 export function clearPreparedSources(): void { cache.clear(); clearTranscodes() }
 
+function sourceKey(file: File, max: number, trim?: ClipTrim, preserveFrameTiming = true) {
+  let identity = identities.get(file)
+  if (!identity) { identity = ++nextIdentity; identities.set(file, identity) }
+  return JSON.stringify([identity, max, trim?.start ?? 0, trim?.end ?? null, preserveFrameTiming])
+}
+
+// A background worker can prepare a whole preview while the main queue
+// renders the opening. Never use that low-resolution file for an export.
+export function cachePreviewSource(file: File, source: PreparedSource, trim?: ClipTrim) {
+  cache.set(sourceKey(file, PREVIEW_MAX_DIMENSION, validateTrim(trim)), { source, touched: Date.now() })
+  pruneCache(Date.now())
+}
+
 /**
  * Resize and select the source once, before effect-specific MPEG-4 encoding.
  * Cached proxies are bounded, video-only, and live only in this browser session.
@@ -100,15 +114,14 @@ export async function prepareMoshSource(
   rawTrim?: ClipTrim,
   onProgress?: (ratio: number, phase: string) => void,
   preserveFrameTiming = true,
+  inspection?: { signal: AbortSignal; activity: () => void },
 ): Promise<PreparedSource> {
   const trim = validateTrim(rawTrim)
   // Cache each size separately so the first preview pays only for its own
   // scale and HDR conversion. Export always prepares from the original.
   const max = Math.max(2, Math.floor(maxDimension / 2) * 2)
   if (!Number.isFinite(max)) throw new Error('Invalid output dimensions.')
-  let identity = identities.get(file)
-  if (!identity) { identity = ++nextIdentity; identities.set(file, identity) }
-  const key = JSON.stringify([identity, max, trim?.start ?? 0, trim?.end ?? null, preserveFrameTiming])
+  const key = sourceKey(file, max, trim, preserveFrameTiming)
   pruneCache(Date.now())
   const hit = cache.get(key)
   if (hit) {
@@ -122,7 +135,10 @@ export async function prepareMoshSource(
   const output = 'prepare-source.mp4'
   try {
     onProgress?.(0, 'Preparing section')
-    await ff.writeFile(input, new Uint8Array(await file.arrayBuffer()))
+    const bytesIn = inspection ? await waitForRead(file.arrayBuffer(), inspection.signal) : await file.arrayBuffer()
+    inspection?.activity()
+    await ff.writeFile(input, new Uint8Array(bytesIn))
+    inspection?.activity()
     const logs: string[] = []
     const off = onFfmpegLog((message) => logs.push(message))
     try {
@@ -130,6 +146,7 @@ export async function prepareMoshSource(
       // No media frame needs to be decoded to identify HDR or an audio track.
       await ff.exec(['-i', input])
     } finally { off() }
+    inspection?.activity()
     const videoDescription = logs.find((line) => /Stream.*Video:/.test(line)) ?? ''
     const hdr = /arib-std-b67|smpte2084/.test(videoDescription)
     const color = hdr || /bt709/.test(videoDescription) ? 'bt709' as const : null
@@ -142,6 +159,7 @@ export async function prepareMoshSource(
       ...(preserveFrameTiming ? ['-vsync', '0', '-enc_time_base', '-1'] : []),
       ...(color ? BT709_ARGS : []), '-movflags', '+faststart', output,
     ], (ratio) => onProgress?.(ratio, hdr ? 'Preparing SDR section' : 'Preparing section'))
+    inspection?.activity()
     const bytes = await ff.readFile(output) as Uint8Array
     const source: PreparedSource = { file: new File([bytes.slice()], 'dmosh-section.mp4', { type: 'video/mp4' }), hasAudio, color }
     cache.set(key, { source, touched: Date.now() })

@@ -34,6 +34,8 @@ const outputInfo = { width: 960, height: 540, duration: 16.666667, fps: 24, hasA
 
 beforeEach(() => {
   vi.resetAllMocks()
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) { this.open = true } })
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function (this: HTMLDialogElement) { this.open = false } })
   downloads.length = 0
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
     if (this.download) downloads.push({ url: this.href, filename: this.download })
@@ -73,6 +75,15 @@ async function importPhone() {
   await screen.findByRole('spinbutton', { name: 'Section in' })
 }
 const installButton = () => screen.getByRole('button', { name: 'Install and restart' }) as HTMLButtonElement
+
+async function approveReplacement() {
+  expect(screen.getByRole('alertdialog')).toBeTruthy()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Replace clip' })) })
+}
+
+function dropFile(file: File) {
+  return fireEvent.drop(window, { dataTransfer: { types: ['Files'], files: [file] } })
+}
 
 async function downloadBrowser() {
   const next = downloads.length + 1
@@ -125,6 +136,7 @@ describe('two-clip transition example', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clip' }))
     const replacement = new File(['new video'], 'new-b.mov', { type: 'video/quicktime' })
     fireEvent.change(screen.getByLabelText('Browse clip B'), { target: { files: [replacement] } })
+    await approveReplacement()
     expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({ clipB: replacement, intensity: 0.25 })
     expect(fetch).toHaveBeenCalledTimes(2)
   })
@@ -180,10 +192,13 @@ describe('phone footage workflow state', () => {
     expect(desktopLink()).toBeNull()
     const picker = screen.getByLabelText('Browse video')
     fireEvent.change(picker, { target: { files: [new File(['phone video'], 'IMG_0456.MOV', { type: 'video/quicktime' })] } })
-    const preparing = screen.getByRole('button', { name: 'Preparing clip…' }) as HTMLButtonElement
+    const preparing = screen.getByRole('button', { name: platform === 'desktop' ? 'Export' : 'Download' }) as HTMLButtonElement
     const activity = screen.getByRole('status', { name: 'Editor activity' })
     expect(preparing.disabled).toBe(true)
-    expect(preparing.getAttribute('aria-busy')).toBe('true')
+    expect(preparing.getAttribute('aria-busy')).toBeNull()
+    expect(preparing.querySelector('.gel-symbol')).toBeTruthy()
+    expect(preparing.querySelector('svg')).toBeNull()
+    expect(screen.queryByText(/Reading source frame timestamps/)).toBeNull()
     expect(activity.textContent).toBe('Converting HDR to SDR')
     expect(Boolean(desktopLink())).toBe(platform === 'web')
     expect(screen.queryByText('load a clip to begin')).toBeNull()
@@ -246,6 +261,7 @@ describe('phone footage workflow state', () => {
     fireEvent.keyDown(window, { key: 'o', metaKey: true })
     expect(click).toHaveBeenCalledOnce()
     fireEvent.change(picker, { target: { files: [new File(['second video'], 'replacement.mp4', { type: 'application/octet-stream' })] } })
+    await approveReplacement()
     await screen.findByText('replacement.mp4')
     expect(screen.queryByText('IMG_0456.MOV')).toBeNull()
   })
@@ -531,6 +547,7 @@ describe('phone footage workflow state', () => {
     expect(await downloadBrowser()).toEqual(first)
     const replacement = new File(['take two'], 'b.mp4', { type: 'video/mp4' })
     fireEvent.change(picker, { target: { files: [replacement] } })
+    await approveReplacement()
     const next = await downloadBrowser()
     expect(next.url).not.toBe(first.url)
     expect(mocks.process).toHaveBeenCalledTimes(2)
@@ -589,5 +606,183 @@ describe('phone footage workflow state', () => {
     await waitFor(() => expect(screen.getByRole('status', { name: 'Editor activity' }).textContent).toBe('Export saved'))
     expect(mocks.process).toHaveBeenCalledOnce()
     expect(mocks.invoke.mock.calls.filter(([command]) => command === 'write_file')).toHaveLength(2)
+  })
+})
+
+describe('window imports', () => {
+  const incoming = () => new File(['local clip'], 'incoming.MOV', { type: '' })
+  it('uses a single measured readout, releases a stalled import and retries only on request', async () => {
+    const file = incoming()
+    let reject!: (reason: Error) => void
+    mocks.timeline.mockImplementationOnce((_file, _signal, onPhase) => {
+      onPhase('Preparing clip', 0.421)
+      return new Promise((_resolve, fail) => { reject = fail })
+    })
+    render(<MoshApp />)
+    dropFile(file)
+    expect(screen.getAllByText(/Preparing clip/)).toHaveLength(1)
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('42')
+    await act(async () => { reject(new DOMException('Stopped', 'SourceStalledError')) })
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Download' })).toHaveProperty('disabled', true)
+    expect(mocks.preview.mock.lastCall?.[0].enabled).toBe(false)
+    expect(mocks.timeline).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await screen.findByRole('spinbutton', { name: 'Section in' })
+    expect(mocks.timeline).toHaveBeenCalledTimes(2)
+    expect(mocks.timeline.mock.lastCall?.[0]).toBe(file)
+    expect(screen.getByRole('button', { name: 'Download' })).toHaveProperty('disabled', false)
+  })
+
+  it.each(['drop', 'picker'])('hands the first %s straight to the preview while the timeline is still pending', async method => {
+    const file = incoming()
+    let finish!: (data: unknown) => void
+    mocks.timeline.mockImplementationOnce((_file, _signal, onPhase) => {
+      onPhase('Preparing clip')
+      return new Promise(resolve => { finish = resolve })
+    })
+    render(<MoshApp />)
+    if (method === 'drop') dropFile(file)
+    else fireEvent.change(screen.getByLabelText('Browse video'), { target: { files: [file] } })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByText(file.name)).toBeTruthy()
+    expect(screen.getByRole('status', { name: 'Editor activity' }).textContent).toBe('Preparing clip')
+    expect(screen.getByRole('progressbar').hasAttribute('aria-valuenow')).toBe(false)
+    expect(screen.getAllByText(/Preparing clip/)).toHaveLength(1)
+    expect(mocks.preview.mock.lastCall?.[0].clipA).toBe(file)
+    expect(mocks.preview.mock.lastCall?.[0].preparingSource).toBe(true)
+    await act(async () => { finish({ timestamps: [0, 0.04], endTime: 0.08, width: 16, height: 16 }) })
+    expect(mocks.timeline).toHaveBeenCalledOnce()
+    expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({ enabled: true, frameRange: { in: 0, out: 2 } })
+  })
+
+  it('accepts just one video and ignores non-file drags, directories and empty files', async () => {
+    render(<MoshApp />)
+    expect(fireEvent.drop(window, { dataTransfer: { types: ['text/plain'], files: [] } })).toBe(true)
+    expect(fireEvent.drop(window, { dataTransfer: { types: ['text/uri-list'], files: [] } })).toBe(false)
+    expect(fireEvent.drop(window, { dataTransfer: { types: ['Files'], files: [incoming(), incoming()] } })).toBe(false)
+    expect(screen.getByRole('alert').textContent).toContain('one video')
+    fireEvent.drop(window, { dataTransfer: { types: ['Files'], files: [incoming()],
+      items: [{ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: true }) }] } })
+    fireEvent.drop(window, { dataTransfer: { types: ['Files'], files: [incoming()],
+      items: [{ kind: 'file', webkitGetAsEntry: () => { throw new Error('unavailable') } }] } })
+    expect(screen.getByRole('alert').textContent).toContain('Couldn’t open')
+    expect(dropFile(new File([], 'empty.mp4'))).toBe(false)
+    expect(dropFile(new File(['image'], 'picture.jpg', { type: 'image/jpeg' }))).toBe(false)
+    expect(mocks.timeline).not.toHaveBeenCalled()
+    expect(screen.getByText('no clip loaded')).toBeTruthy()
+    await act(async () => { dropFile(incoming()) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('incoming.MOV')).toBeTruthy()
+    expect(mocks.timeline).toHaveBeenCalledOnce()
+  })
+
+  it('clears the drag highlight when leaving, blurring or completing the drag', () => {
+    render(<MoshApp />)
+    const event = { dataTransfer: { types: ['Files'], files: [] } }
+    for (const leave of [fireEvent.dragLeave, fireEvent.blur, fireEvent.dragEnd]) {
+      expect(fireEvent.dragOver(window, event)).toBe(false)
+      expect(screen.getByText('Drop a video')).toBeTruthy()
+      leave(window)
+      expect(screen.queryByText('Drop a video')).toBeNull()
+    }
+  })
+
+  it('protects the mask, frame selection and saved take when validation fails or the dialog is canceled', async () => {
+    render(<MoshApp />)
+    await importPhone()
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Section in' }), { target: { value: '7' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Mask effect' }))
+    expect(dropFile(incoming())).toBe(false)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    fireEvent.click(screen.getByText('Apply fixture area'))
+    const take = await downloadBrowser()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to preview' }))
+    const before = mocks.preview.mock.lastCall?.[0]
+    expect(before.mask).toBeDefined()
+    dropFile(incoming())
+    expect(screen.getByRole('alertdialog').textContent).toContain('clears its section and mask')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(mocks.timeline).toHaveBeenCalledOnce()
+    for (const invalid of [() => Promise.reject(new Error('unreadable')), async () => ({ timestamps: [0], width: 1, height: 1, endTime: 1 })]) {
+      mocks.timeline.mockImplementationOnce(invalid)
+      dropFile(incoming())
+      await approveReplacement()
+      expect(screen.getByRole('alert').textContent).toContain('Couldn’t read')
+      expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({ clipA: before.clipA, frameRange: before.frameRange, mask: before.mask })
+    }
+    expect(await downloadBrowser()).toEqual(take)
+    expect(mocks.process).toHaveBeenCalledOnce()
+    dropFile(incoming())
+    await approveReplacement()
+    expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({ mask: undefined, frameRange: { in: 0, out: 250 } })
+    expect(screen.getByRole('button', { name: 'current · 1' })).toBeTruthy()
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(take.url)
+  })
+
+  it.each(['Cancel', 'Escape'])('cancels a pending decode via %s and ignores overlapping drops and late completion', async method => {
+    render(<MoshApp />)
+    await importPhone()
+    let resolve!: (data: unknown) => void
+    mocks.timeline.mockReturnValueOnce(new Promise(done => { resolve = done }))
+    dropFile(incoming())
+    expect(dropFile(new File(['second'], 'second.mp4'))).toBe(false)
+    await approveReplacement()
+    const signal = mocks.timeline.mock.lastCall?.[1]
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Download' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(dropFile(new File(['third'], 'third.mp4'))).toBe(false)
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+    expect(mocks.process).not.toHaveBeenCalled()
+    expect(mocks.timeline).toHaveBeenCalledTimes(2)
+    if (method === 'Escape') fireEvent.keyDown(window, { key: 'Escape' })
+    else fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(signal.aborted).toBe(true)
+    await act(async () => { resolve({ timestamps: [0, 1], endTime: 2, width: 1, height: 1 }) })
+    expect(mocks.preview.mock.lastCall?.[0].clipA.name).toBe('IMG_0456.MOV')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('does not open a replacement or consume a render during export', async () => {
+    let finish!: (blob: Blob) => void
+    mocks.process.mockReturnValueOnce(new Promise<Blob>(resolve => { finish = resolve }))
+    render(<MoshApp />)
+    await importPhone()
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+    expect(dropFile(incoming())).toBe(false)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    await act(async () => finish(new Blob(['finished'])))
+    expect(mocks.process).toHaveBeenCalledOnce()
+    expect(mocks.timeline).toHaveBeenCalledOnce()
+    expect(downloads).toHaveLength(1)
+  })
+
+  it('guards native menu actions and preserves the edit when the desktop decoder rejects a replacement', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true })
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'stage_source') return 'staged-mov'
+      if (command === 'check_source') throw new Error('No video')
+      if (command === 'license_status') return { mode: 'trial', remaining: 1 }
+    })
+    render(<MoshApp />)
+    await importPhone()
+    const picker = vi.spyOn(HTMLInputElement.prototype, 'click')
+    const video = incoming()
+    Object.defineProperty(video, 'arrayBuffer', { value: async () => new ArrayBuffer(16) })
+    dropFile(video)
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    mocks.menu({ payload: 'open' })
+    mocks.menu({ payload: 'export' })
+    expect(picker).not.toHaveBeenCalled()
+    expect(mocks.save).not.toHaveBeenCalled()
+    await approveReplacement()
+    expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t read')
+    expect(mocks.invoke).toHaveBeenCalledWith('check_source', { id: 'staged-mov' })
+    expect(mocks.invoke).toHaveBeenCalledWith('release_source', { id: 'staged-mov' })
+    expect(mocks.timeline).toHaveBeenCalledOnce()
+    expect(mocks.process).not.toHaveBeenCalled()
+    expect(mocks.preview.mock.lastCall?.[0].clipA.name).toBe('IMG_0456.MOV')
   })
 })

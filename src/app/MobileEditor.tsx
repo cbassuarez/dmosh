@@ -3,6 +3,7 @@ import { ExternalLink, Github, Info, Menu, Download as DownloadIcon, X } from 'l
 import type { MoshEffect } from '../mosh/datamosh'
 import { effectFilm, useReducedMotion, useUniformFit, type MobileTab } from './mobileLayout'
 import { exampleClip } from './exampleClip'
+import { videoAccept } from './useClipImport'
 import './mobileEditor.css'
 
 /** Plays only while on screen; holds the first frame for reduced motion. */
@@ -158,23 +159,16 @@ export function EmptyClipPanel({ picker, onSample, sampleBusy, links }: {
   </div>
 }
 
-const VIDEO_PATTERN = /\.(mp4|mov|m4v|webm|avi|mkv|mpg|mpeg|mts|m2ts|3gp)$/i
-
 export function VideoPickButton({ inputRef, disabled, onFile }: { inputRef?: React.Ref<HTMLInputElement>; disabled?: boolean; onFile: (file: File) => void }) {
-  const [error, setError] = useState<string | null>(null)
   return <>
     <label className="m-gel-button" data-disabled={disabled || undefined}>
-      <input ref={inputRef} type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.avi,.mkv,.mpg,.mpeg,.mts,.m2ts,.3gp" aria-label="Browse video" disabled={disabled} className="sr-only"
+      <input ref={inputRef} type="file" accept={videoAccept} aria-label="Browse video" disabled={disabled} className="sr-only"
         onChange={event => {
           const file = event.currentTarget.files?.[0]
           event.currentTarget.value = ''
-          if (!file) return
-          if (!file.type.startsWith('video/') && !VIDEO_PATTERN.test(file.name)) { setError('Choose a video file, such as MP4, MOV or WebM.'); return }
-          setError(null)
-          onFile(file)
+          if (file && !disabled) onFile(file)
         }} />
       <span>Choose a video</span>
     </label>
-    {error && <p role="alert" className="m-error">{error}</p>}
   </>
 }

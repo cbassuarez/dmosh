@@ -365,7 +365,12 @@ export default function PreviewComparison({ pair, pendingPair, active: visible =
               onPointerMove={(event) => { if (event.pointerId === pointer.current) setFromPointer(event) }}
               onPointerUp={() => { pointer.current = null }} onPointerCancel={() => { pointer.current = null }} onLostPointerCapture={() => { pointer.current = null }} />
           </>}
-          {originalVisible && <div className="preview-comparison-labels" aria-hidden="true"><span>{pair.referenceLabel ?? 'Original'}</span>{pair.resultUrl && <span>{resultLabel}</span>}</div>}
+          {(originalVisible || (pair.resultUrl && resultLabel === 'Opening preview')) && (
+            <div className="preview-comparison-labels" aria-hidden="true">
+              {originalVisible && <span>{pair.referenceLabel ?? 'Original'}</span>}
+              {pair.resultUrl && <span>{resultLabel}</span>}
+            </div>
+          )}
           {stageOverlay}
           <PreviewTransport playing={playing} clock={clock} disabled={!hasPlayableMedia || busy} blank={busy}
             onToggle={() => { cancel(); setPlaybackNote(''); setPlaying((value) => !value) }}

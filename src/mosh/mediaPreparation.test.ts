@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FFmpeg } from '@ffmpeg/ffmpeg'
-import { clearPreparedSources, execChecked, fitVideoFilter, prepareMoshSource, restoreSourceAudio, validateTrim } from './mediaPreparation'
+import { cachePreviewSource, clearPreparedSources, execChecked, fitVideoFilter, prepareMoshSource, restoreSourceAudio, validateTrim } from './mediaPreparation'
 
 const listeners = vi.hoisted(() => new Set<(line: string) => void>())
 vi.mock('./ffmpeg', () => ({
@@ -34,6 +34,21 @@ beforeEach(() => clearPreparedSources())
 afterEach(() => { clearPreparedSources(); vi.useRealTimers(); listeners.clear() })
 
 describe('selected source preparation', () => {
+  it('shares packets only with the exact preview trim, never the full clip or export', async () => {
+    const { ff, commands } = engine()
+    const file = new File(['recording'], 'recording.mov')
+    const trim = { start: 0, end: .846 }
+    const opener = { file: new File(['prefix'], 'opening.mp4'), hasAudio: false, color: null }
+    cachePreviewSource(file, opener, trim)
+    expect(await prepareMoshSource(ff, file, 360, { ...trim })).toBe(opener)
+    expect(commands).toHaveLength(0)
+    const full = await prepareMoshSource(ff, file, 360)
+    expect(full).not.toBe(opener)
+    expect(await prepareMoshSource(ff, file, 360, trim)).toBe(opener)
+    expect(await prepareMoshSource(ff, file, 960, trim)).not.toBe(opener)
+    expect(commands).toHaveLength(4)
+  })
+
   it('caches a preview-size decode and prepares export resolution only on request', async () => {
     const { ff, commands } = engine()
     const original = new File(['phone'], 'phone.mov', { type: 'video/quicktime' })

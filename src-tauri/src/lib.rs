@@ -72,6 +72,14 @@ async fn stage_source(request: Request<'_>, sources: State<'_, Sources>) -> Resu
     Ok(id)
 }
 
+#[tauri::command]
+async fn check_source(id: String, sources: State<'_, Sources>) -> Result<(), String> {
+    let path = sources.source(&id)?;
+    tauri::async_runtime::spawn_blocking(move || dmosh_core::mosh::check_source(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Laptop or desktop, asked of the OS; picks the empty-state mascot.
 #[tauri::command]
 fn form_factor() -> &'static str {
@@ -350,7 +358,7 @@ pub fn run() {
         })
         .manage(Sources::new())
         .manage(Jobs::default())
-        .invoke_handler(tauri::generate_handler![mosh, stage_source, release_source, cancel_mosh, write_file, license_status, activate, updater_enabled, form_factor])
+        .invoke_handler(tauri::generate_handler![mosh, stage_source, check_source, release_source, cancel_mosh, write_file, license_status, activate, updater_enabled, form_factor])
         .build(tauri::generate_context!())
         .expect("error while building dmosh")
         .run(|app, event| {

@@ -1,21 +1,83 @@
-import { getFFmpeg, withFfmpegJob } from './ffmpeg'
+import { getFFmpeg, onFfmpegLog, waitForRead, withFfmpegJob } from './ffmpeg'
 import { queueMediaTask } from './processQueue'
-import { execChecked, fitVideoFilter, prepareMoshSource, PREVIEW_MAX_DIMENSION, type ClipTrim } from './mediaPreparation'
+import { execChecked, fitVideoFilter, prepareMoshSource, PREVIEW_MAX_DIMENSION, type ClipTrim, type PreparedSource } from './mediaPreparation'
 import { inspectFrameTimeline, type FrameTimeline } from './frameTimeline'
 
 export interface SourceFrames extends FrameTimeline { frames: Uint8Array[] }
 
-export async function inspectSourceTimeline(file: File, signal?: AbortSignal, onPhase?: (phase: string) => void): Promise<FrameTimeline> {
-  return queueMediaTask(() => withFfmpegJob({ preview: true, signal }, async () => {
-    onPhase?.('Loading video engine')
-    const ff = await getFFmpeg()
-    const prepared = await prepareMoshSource(ff, file, PREVIEW_MAX_DIMENSION, undefined, (_, phase) => {
-      if (phase === 'Preparing section') onPhase?.('Preparing clip')
-      if (phase === 'Preparing SDR section') onPhase?.('Converting HDR to SDR')
-    })
-    onPhase?.('Reading frame timestamps')
-    return inspectFrameTimeline(prepared.file)
-  }), signal)
+// Allow a cold download of the WASM engine. Once it is ready, bound inactivity
+// rather than clip length. Background tabs can suspend workers and timers.
+const ENGINE_WAIT_MS = 120_000
+const SOURCE_IDLE_MS = 30_000
+
+export async function inspectSourceTimeline(
+  file: File, signal?: AbortSignal, onPhase?: (phase: string, progress?: number) => void,
+  onPrepared?: (source: PreparedSource) => void,
+): Promise<FrameTimeline> {
+  return queueMediaTask(async () => {
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    let limit = ENGINE_WAIT_MS
+    let stalled = false
+    const visible = () => typeof document === 'undefined' || !document.hidden
+    const activity = () => {
+      clearTimeout(timeout)
+      if (controller.signal.aborted || !visible()) return
+      timeout = setTimeout(() => {
+        if (!visible()) return
+        stalled = true
+        cancel()
+      }, limit)
+    }
+    signal?.addEventListener('abort', cancel, { once: true })
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', activity)
+    try {
+      return await withFfmpegJob({ preview: true, signal: controller.signal }, async () => {
+        limit = ENGINE_WAIT_MS
+        activity()
+        onPhase?.('Loading video engine')
+        const ff = await getFFmpeg()
+        limit = SOURCE_IDLE_MS
+        activity()
+
+        // A stream with unknown duration can still advance. Repeated worker
+        // messages for a frozen frame must not keep a stalled job alive.
+        let frame = 0, time = 0, progress = 0
+        const off = onFfmpegLog(line => {
+          const count = Number(/^\s*frame=\s*(\d+)/.exec(line)?.[1])
+          if (count > frame) { frame = count; activity() }
+        })
+        const onTime = (event: { time: number }) => {
+          if (event.time > time) { time = event.time; activity() }
+        }
+        ff.on('progress', onTime)
+        try {
+          const prepared = await prepareMoshSource(ff, file, PREVIEW_MAX_DIMENSION, undefined, (ratio, phase) => {
+            if (controller.signal.aborted || phase === 'Using prepared section') return
+            if (Number.isFinite(ratio) && ratio > progress) { progress = ratio; activity() }
+            const label = phase === 'Preparing SDR section' ? 'Converting HDR to SDR' : 'Preparing clip'
+            onPhase?.(label, progress > 0 && progress < 1 ? progress : undefined)
+          }, true, { signal: controller.signal, activity })
+          activity()
+          onPhase?.('Reading frame timestamps')
+          const timeline = await waitForRead(inspectFrameTimeline(prepared.file), controller.signal)
+          if (!controller.signal.aborted) onPrepared?.(prepared)
+          return timeline
+        } finally {
+          ff.off('progress', onTime)
+          off()
+        }
+      })
+    } catch (error) {
+      if (stalled) throw new DOMException('Video preparation stopped responding.', 'SourceStalledError')
+      throw error
+    } finally {
+      clearTimeout(timeout)
+      signal?.removeEventListener('abort', cancel)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', activity)
+    }
+  }, signal)
 }
 
 /** Small SDR RGB images, one per actual prepared input sample, before effects. */

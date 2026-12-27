@@ -557,6 +557,27 @@ fn ff_log(args: &[&str], level: &str) -> Result<String, String> {
     Ok(stderr.into_owned())
 }
 
+/// Check a staged clip without rendering it. Exclude playlists and cover art,
+/// and count decoded frames without duplicating them to fill a time interval.
+pub fn check_source(input: &Path) -> Result<(), String> {
+    let progress = ff_log(
+        &[
+            "-xerror", "-nostats", "-progress", "pipe:2",
+            "-protocol_whitelist", "file",
+            "-format_whitelist",
+            "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,asf,flv,ogg,mxf,dv,h264,hevc,ivf,av1,obu,yuv4mpegpipe",
+            "-i", &input.to_string_lossy(),
+            "-map", "0:V:0", "-an", "-fps_mode", "passthrough",
+            "-frames:v", "2", "-f", "null", "-",
+        ],
+        "error",
+    )?;
+    if !progress.lines().any(|line| line.trim() == "frame=2") {
+        return Err("Choose a video with at least two readable frames.".into());
+    }
+    Ok(())
+}
+
 /// A cache file for one effect-independent transcode of one source file.
 fn cache_entry(kind: &str, key: &impl Hash) -> Option<PathBuf> {
     let dir = current_job()?.cache?;
@@ -1645,6 +1666,28 @@ mod tests {
         ])
         .unwrap();
         input
+    }
+
+    #[test]
+    fn check_source_requires_two_decoded_frames_from_a_local_clip() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = FixtureDir(unique_workdir().unwrap());
+        let input = moving_fixture(&dir.0);
+        let staged = dir.0.join("source");
+        std::fs::copy(&input, &staged).unwrap();
+        check_source(&staged).unwrap();
+
+        ff(&[
+            "-i", &input.to_string_lossy(), "-an", "-frames:v", "1",
+            "-c:v", "copy", "-f", "mp4", &staged.to_string_lossy(),
+        ]).unwrap();
+        assert!(check_source(&staged).unwrap_err().contains("two readable frames"));
+        std::fs::write(&staged, b"not a video").unwrap();
+        assert!(check_source(&staged).is_err());
+        std::fs::write(&staged, b"ffconcat version 1.0\nfile selected-source.mp4\n").unwrap();
+        assert!(check_source(&staged).is_err());
     }
 
     #[test]
