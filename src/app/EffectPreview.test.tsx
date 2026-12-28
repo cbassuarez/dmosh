@@ -71,6 +71,32 @@ describe('effect preview requests', () => {
     expect(mocks.process).toHaveBeenCalledTimes(2)
   })
 
+  it('seeks the full original after an early Section edit without rendering an unverified selection', async () => {
+    const base = { ...props, range: undefined, trim: undefined, comparisonEnabled: false }
+    const view = render(<EffectPreview {...base} preparingSource opening={{ start: 0, end: 1 }} />)
+    await advance()
+    loadPending(view.container)
+    expect(screen.getByLabelText('Opening preview video')).toBeTruthy()
+    view.rerender(<EffectPreview {...base} preparingSource enabled={false} seekTime={9.3} />)
+    await advance()
+    const source = screen.getByLabelText('Original preview') as HTMLVideoElement
+    expect(source.src).toBe(props.sourceUrl)
+    Object.defineProperty(source, 'duration', { configurable: true, value: 14 })
+    fireEvent.loadedMetadata(source)
+    expect(source.currentTime).toBeCloseTo(9.3)
+    expect(screen.queryByLabelText('Opening preview video')).toBeNull()
+    expect(view.container.querySelector('.preview-comparison-stage')?.getAttribute('data-busy')).toBeNull()
+    expect(mocks.process).toHaveBeenCalledOnce()
+    view.rerender(<EffectPreview {...base} frameRange={{ in: 103, out: 245 }} seekTime={9.3} />)
+    await advance()
+    expect(mocks.process).toHaveBeenCalledTimes(2)
+    expect(mocks.process.mock.lastCall?.[1].frameRange).toEqual({ in: 103, out: 245 })
+    expect(shownResult(view.container)).toBeNull()
+    loadPending(view.container)
+    expect(shownResult(view.container)).toBeTruthy()
+    expect(screen.queryByLabelText('Original preview')).toBeNull()
+  })
+
   it('restores a decoded pair with fresh URLs and waits for both layers without rendering again', async () => {
     const original = new Blob(['clean'])
     const result = attachRenderReference(new Blob(['effect']), original)

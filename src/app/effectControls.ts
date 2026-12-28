@@ -11,14 +11,16 @@ export interface EffectControlDefinition {
   ticks: readonly ControlTick[]
 }
 
+// Starting settings for new edits. Longer repeat intervals and larger
+// shuffle groups keep more of the original motion intact.
 export const DEFAULT_EFFECT_VALUES: Readonly<Record<MoshEffect, number>> = Object.freeze({
-  bloom: 4,
-  bloomBurst: 37,
-  stutter: 5,
-  shuffle: 3,
-  flow: 4.3,
-  transition: 70,
-  motionExtraction: MOTION_OFFSET.default,
+  bloom: 2,
+  bloomBurst: 16,
+  stutter: 12,
+  shuffle: 6,
+  flow: 2.8,
+  transition: 25,
+  motionExtraction: 2,
   sort: 0,
   reverse: 0,
 })

@@ -42,6 +42,59 @@ async function waitForCommand(workerIndex = 0) {
 }
 
 describe('FFmpeg job ownership', () => {
+  it('reuses an idle preview encoder across edits, then releases it before export', async () => {
+    const { getFFmpeg, withFfmpegJob, withPreviewEncoder } = await import('./ffmpeg')
+    const use = vi.fn(async () => 'encoded')
+    const encode = async () => withPreviewEncoder(await getFFmpeg(), use)
+    const old = new AbortController()
+    await withFfmpegJob({ preview: true, signal: old.signal }, encode)
+    old.abort()
+    expect(await withFfmpegJob({ preview: true }, encode)).toBe('encoded')
+    expect(mocks.workers).toHaveLength(2)
+    const [main, helper] = mocks.workers
+    expect(helper.load).toHaveBeenCalledOnce()
+    expect(mocks.urls).toHaveBeenCalledTimes(2)
+    expect(helper.terminate).not.toHaveBeenCalled()
+    expect(await withFfmpegJob({}, encode)).toBeUndefined()
+    expect(helper.terminate).toHaveBeenCalledOnce()
+    expect(main.terminate).not.toHaveBeenCalled()
+    expect(use).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels both preview workers and leaves neither available to a later export', async () => {
+    const { getFFmpeg, withFfmpegJob, withPreviewEncoder } = await import('./ffmpeg')
+    const controller = new AbortController()
+    const preview = withFfmpegJob({ preview: true, signal: controller.signal }, async () => {
+      const main = await getFFmpeg()
+      return withPreviewEncoder(main, helper => Promise.all([main.exec([]), helper.exec([])]))
+    })
+    const rejected = expect(preview).rejects.toMatchObject({ name: 'AbortError' })
+    await waitForCommand(1)
+    controller.abort()
+    await rejected
+    for (const ff of mocks.workers) expect(ff.terminate).toHaveBeenCalledOnce()
+    await withFfmpegJob({}, getFFmpeg)
+    expect(mocks.workers).toHaveLength(3)
+  })
+
+  it('replaces only the failed encoder and expires the spare after ten idle seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      const { getFFmpeg, withFfmpegJob, withPreviewEncoder } = await import('./ffmpeg')
+      const encode = (run: () => Promise<string>) => withFfmpegJob({ preview: true }, async () => withPreviewEncoder(await getFFmpeg(), run))
+      await expect(encode(async () => { throw new Error('terminated') })).rejects.toThrow('terminated')
+      await expect(encode(async () => 'ok')).resolves.toBe('ok')
+      expect(mocks.workers).toHaveLength(3)
+      const [main, failed, fresh] = mocks.workers
+      expect(failed.terminate).toHaveBeenCalledOnce()
+      expect(fresh.terminate).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(10_000)
+      expect(fresh.terminate).toHaveBeenCalledOnce()
+      expect(main.terminate).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
   it('retries a WASM memory trap with a fresh worker before returning the render', async () => {
     const { getFFmpeg, withFfmpegJob } = await import('./ffmpeg')
     let first = true

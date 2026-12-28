@@ -22,8 +22,9 @@ describe('effect unit sliders', () => {
     expect(slider.getAttribute('aria-valuetext')).toBeTruthy()
     expect(container.querySelectorAll('[data-detent]')).toHaveLength(definition.ticks.length)
     expect(slider.getAttribute('aria-describedby')).toBeTruthy()
-    fireEvent.change(slider, { target: { value: String(definition.min) } })
-    expect(change).toHaveBeenCalledWith(definition.min)
+    const next = slider.valueAsNumber === definition.min ? definition.max : definition.min
+    fireEvent.change(slider, { target: { value: String(next) } })
+    expect(change).toHaveBeenCalledWith(next)
   })
 
   it('shows total repetition and its extra-copy meaning', () => {

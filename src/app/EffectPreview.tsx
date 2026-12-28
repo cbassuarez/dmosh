@@ -114,6 +114,7 @@ export default function EffectPreview({
   const ownedUrls = useRef(new Set<string>())
   const failedRef = useRef<{ key: string; retry: number; error: string } | null>(null)
   const shouldRun = active && enabled
+  const inspectingSource = preparingSource && seekTime !== undefined
   const lastStartedEffect = useRef<MoshEffect>()
   const currentAspectRatio = useRef(aspectRatio)
   currentAspectRatio.current = aspectRatio
@@ -173,6 +174,12 @@ export default function EffectPreview({
     pendingRef.current = null
     setPending(null)
     if (!shouldRun) {
+      // An early Section edit seeks the full original. Retire the short
+      // opening so it cannot reappear while the selected result renders.
+      if (inspectingSource) {
+        completedRef.current = null
+        setCompleted(null)
+      }
       setPreview((current) => current.status === 'working' ? IDLE : current)
       return
     }
@@ -238,7 +245,7 @@ export default function EffectPreview({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [job, shouldRun, retry])
+  }, [job, shouldRun, retry, inspectingSource])
 
   const accept = (key: string, durations?: { result?: number }) => {
     const candidate = pendingRef.current
@@ -266,12 +273,12 @@ export default function EffectPreview({
     setPreview({ status: 'error', progress: 0, phase: '', error: message, jobKey: key, retry })
   }
   const sourcePair: PreviewPair = { key: `source:${sourceUrl}`, referenceUrl: sourceUrl, referenceTrim: trim, sourceStart: trim?.start ?? 0, aspectRatio, referenceLabel: effect === 'transition' ? 'Original A' : undefined }
-  const shown = completed ?? sourcePair
+  const shown = inspectingSource ? sourcePair : completed ?? sourcePair
   const failure = lifecycle.status === 'error' && !openingOnly
   // Only play the source or an explicitly labelled opening for this exact
   // recipe. Stale previews must still pause and blank their clocks on edits.
   const showingOpening = !!completed && completed.key === job?.openingKey
-  const showOriginal = !completed && !!opening
+  const showOriginal = inspectingSource || (!completed && (!!opening || seekTime !== undefined))
   const busy = !showOriginal && !showingOpening && (lifecycle.status === 'working' || (active && preparingSource && !failure))
   useEffect(() => { if (busy) onPreviewLength?.(null) }, [busy, onPreviewLength])
   // The editor readout owns progress. Keep the picture clear except for

@@ -219,20 +219,22 @@ export default function MoshApp() {
   // Set the guide recipe before fetching. Subsequent edits belong to the user
   // even if a slow response arrives after they have changed a control.
   const [effect, setEffect] = useState<MoshEffect>(example === 'loading' ? 'transition' : 'bloom')
-  const [effectValues, setEffectValues] = useState(() => ({ ...DEFAULT_EFFECT_VALUES }))
+  const [effectValues, setEffectValues] = useState(() => ({
+    ...DEFAULT_EFFECT_VALUES,
+    transition: example === 'loading' ? 70 : DEFAULT_EFFECT_VALUES.transition,
+  }))
   const intensity = toIntensity(effect, effectValues[effect]) ?? 0.7
   const [compression, setCompression] = useState<number>(example === 'loading' ? 6 : CODEC_COMPRESSION.default)
   const [motionBlackBackground, setMotionBlackBackground] = useState(false)
   const activeMotionBlackBackground = effect === 'motionExtraction' ? motionBlackBackground : undefined
-  const [frameSelection, setFrameSelection] = useState<FrameInterval>()
+  const [frameSelection, setFrameSelection] = useState<{ range: FrameInterval; throughEnd: boolean; seekOut: boolean }>()
   const [trimSection, setTrimSection] = useState(false)
-  const [sourceFrames, setSourceFrames] = useState<{ file: File; timeline?: FrameTimeline; error?: string; phase?: string; progress?: number; stalled?: boolean }>()
+  const [sourceFrames, setSourceFrames] = useState<{ file: File; timeline?: FrameTimeline; sourceTimeline?: FrameTimeline; error?: string; phase?: string; progress?: number; stalled?: boolean }>()
   const [openingStarted, setOpeningStarted] = useState<File>()
   const [openingReady, setOpeningReady] = useState<File>()
   const [mask, setMask] = useState<EffectMask>()
   const [maskEnabled, setMaskEnabled] = useState(false)
   const [maskOpen, setMaskOpen] = useState(false)
-  const [previewSeek, setPreviewSeek] = useState<number>()
   const [comparisonEnabled, setComparisonEnabled] = useState(true)
   const [previewLifecycle, setPreviewLifecycle] = useState<PreviewLifecycle>()
   const [seed, setSeed] = useState(0x6d6f7368)
@@ -332,7 +334,6 @@ export default function MoshApp() {
       setTrimSection(false)
       setMask(undefined)
       setMaskEnabled(false)
-      setPreviewSeek(undefined)
       setView('preview')
       setClipA(file)
       setSourceFrames(timeline ? { file, timeline } : undefined)
@@ -347,6 +348,9 @@ export default function MoshApp() {
   const isRandomized = RANDOMIZED.has(effect)
   const sourceInspection = sourceFrames?.file === clipA ? sourceFrames : undefined
   const frameTimeline = sourceInspection?.timeline
+  // The source sample table can drive Section immediately. Rendering, masks
+  // and export still wait for the decoded proxy's verified frame clock.
+  const sectionTimeline = frameTimeline ?? sourceInspection?.sourceTimeline
   const sourceDimensions = sourceInfo ?? frameTimeline
   const sourceRatio = sourceDimensions && sourceDimensions.width > 0 && sourceDimensions.height > 0
     ? sourceDimensions.width / sourceDimensions.height : undefined
@@ -367,7 +371,9 @@ export default function MoshApp() {
   }, [monitorRatio])
   const dockSection = roomForTimeline && view === 'preview'
   const frameError = sourceInspection?.error
-  const stalled = !needsTwo && sourceInspection?.stalled
+  // Never silently export the whole clip after an early edit if both
+  // preparation paths failed to verify the selection.
+  const stalled = !needsTwo && (sourceInspection?.stalled || (!!frameSelection && !!frameError))
   const readingFrames = !!clipA && !needsTwo && !frameTimeline && !frameError && !stalled
   const planOpening = !isDesktop && !import.meta.env.VITE_MOSH_SERVER && !!clipA && clipA.size >= 4 * 1024 * 1024
   const opening = useMemo(() => planOpening ? openingWindow(sourceInfo) : undefined, [planOpening, sourceInfo])
@@ -414,7 +420,6 @@ export default function MoshApp() {
     setOpeningStarted(undefined)
     setOpeningReady(undefined)
     setView('preview')
-    setPreviewSeek(undefined)
     setPreviewLifecycle(undefined)
     setSourceFrames(value => value?.file === clipA ? value : undefined)
     setFrameSelection(undefined)
@@ -458,7 +463,11 @@ export default function MoshApp() {
       const progress = ratio == null ? undefined : Math.floor(ratio * 1000) / 1000
       if (replacement) setReplacementPhase({ message: phase, progress })
       else setSourceFrames(current => current?.file === file && (current.timeline || (current.phase === phase && current.progress === progress))
-        ? current : { file, phase, progress })
+        ? current : { file, phase, progress, sourceTimeline: current?.file === file ? current.sourceTimeline : undefined })
+    }
+    const onSourceTimeline = (sourceTimeline: FrameTimeline) => {
+      if (signal.aborted || replacement) return
+      setSourceFrames(current => current?.file === file && !current.timeline ? { ...current, sourceTimeline } : current)
     }
     const inspect = async () => {
       if (isDesktop && replacement) {
@@ -470,7 +479,7 @@ export default function MoshApp() {
       }
       const background = replacement ? file.size >= 4 * 1024 * 1024 : !!plan
       updatePhase('Preparing clip')
-      const timeline = background ? await inspectInBackground(file, signal, updatePhase, replacement ? undefined : plan)
+      const timeline = background ? await inspectInBackground(file, signal, updatePhase, replacement ? undefined : plan, onSourceTimeline)
         : await inspectSourceTimeline(file, signal, updatePhase)
       if (signal.aborted) return
       if (replacement) {
@@ -486,24 +495,35 @@ export default function MoshApp() {
     })
     return () => controller.abort()
   }, [clipA, needsTwo, frameTimeline, replacement, finishReplacement, isDesktop, waitForMetadata, plan, stalled])
-  const frameCount = frameTimeline?.timestamps.length ?? 0
-  const frameRange = useMemo(() => frameSelection ?? { in: 0, out: frameCount }, [frameSelection, frameCount])
+  const frameCount = sectionTimeline?.timestamps.length ?? 0
+  const frameRange = useMemo(() => {
+    // A fallback decoder can change the frame count. Preserve valid frame
+    // indices and the user's choice of the clip end, never stale bounds.
+    if (!frameSelection || frameSelection.range.in >= frameCount) return { in: 0, out: frameCount }
+    const { range, throughEnd } = frameSelection
+    return { ...range, out: throughEnd ? frameCount : Math.min(range.out, frameCount) }
+  }, [frameSelection, frameCount])
   const hasSection = frameRange.in > 0 || frameRange.out < frameCount
   const activeFrameRange = !needsTwo && frameTimeline ? frameRange : undefined
   const trimToFrameRange = !!activeFrameRange && hasSection && trimSection
   const activeMask = !needsTwo && maskEnabled ? mask : undefined
+  const inspectingSource = readingFrames && !!frameSelection
+  const previewSeek = !needsTwo && sectionTimeline && frameSelection && frameSelection.range.in < frameCount
+    ? (sectionTimeline.startTime ?? 0) + sectionTimeline.timestamps[frameSelection.seekOut ? frameRange.out - 1 : frameRange.in]
+    : undefined
   const changeSection = (next: FrameInterval) => {
-    if (!frameTimeline) return
-    setFrameSelection(next)
-    if (next.in === 0 && next.out === frameCount) setTrimSection(false)
-    const seekFrame = next.out !== frameRange.out && next.in === frameRange.in ? next.out - 1 : next.in
-    setPreviewSeek((frameTimeline.startTime ?? 0) + frameTimeline.timestamps[seekFrame])
+    if (!sectionTimeline) return
+    // Seeking the original supersedes any in-flight opening. Release work
+    // waiting on its playback without restarting the source worker.
+    if (waitForOpening) finishOpening()
+    setFrameSelection({ range: next, throughEnd: next.out === frameCount, seekOut: next.out !== frameRange.out && next.in === frameRange.in })
+    if (!hasSection || (next.in === 0 && next.out === frameCount)) setTrimSection(false)
     setView('preview')
   }
 
-  const sectionControl = !needsTwo && frameTimeline && (
-    <ClipSection docked={dockSection} timeline={frameTimeline} value={frameRange} disabled={controlsDisabled}
-      trim={trimToFrameRange} onChange={changeSection} onTrimChange={checked => { setTrimSection(checked); setView('preview') }} />
+  const sectionControl = !needsTwo && sectionTimeline && (
+    <ClipSection docked={dockSection} timeline={sectionTimeline} value={frameRange} disabled={controlsDisabled}
+      trim={hasSection && trimSection} onChange={changeSection} onTrimChange={checked => { setTrimSection(checked); setView('preview') }} />
   )
 
   const toggleDropI = () => setDropI((v) => (v && !dropP ? v : !v))
@@ -532,7 +552,7 @@ export default function MoshApp() {
   else if (choosing) readout = { message: 'Choose an export location' }
   else if (saving) readout = { message: 'Saving export', busy: true }
   else if (replacement) readout = { ...replacementPhase, busy: true, cancel: cancelImport }
-  else if (stalled) readout = { message: 'Clip preparation stalled', retry: () => setSourceFrames(undefined) }
+  else if (stalled) readout = { message: frameError ? 'Could not prepare section' : 'Clip preparation stalled', retry: () => setSourceFrames(undefined) }
   else if (waitForOpening && opening) readout = { message: 'Rendering opening frames', busy: true }
   else if (readingFrames) readout = {
     message: opening && sourceInspection?.phase === 'Preparing clip' ? 'Preparing full clip' : sourceInspection?.phase ?? 'Preparing clip',
@@ -727,9 +747,9 @@ export default function MoshApp() {
         aspectRatio={previewRatio}
         seekTime={previewSeek} active={view === 'preview'}
         comparisonEnabled={comparisonEnabled} preparingSource={readingFrames} onLifecycleChange={setPreviewLifecycle}
-        opening={needsTwo || hasSection || activeMask || frameError ? undefined : opening}
+        opening={needsTwo || inspectingSource || hasSection || activeMask || frameError ? undefined : opening}
         onOpeningSettled={finishOpening}
-        enabled={!controlsDisabled && !maskOpen && !stalled && (!readingFrames || (!!opening && openingReady === clipA))} />
+        enabled={!controlsDisabled && !maskOpen && !stalled && !inspectingSource && (!readingFrames || (!!opening && openingReady === clipA))} />
     </div>}
     {view === 'compare' && currentTake && keptTake && currentTake.id !== keptTake.id ? (
       <div className="h-full min-h-0 w-full p-3"><TakeComparison key={`${currentTake.id}:${keptTake.id}`} current={currentTake} kept={keptTake} /></div>
@@ -874,7 +894,7 @@ export default function MoshApp() {
   }
 
   if (mobile) {
-    const disabledTabs = new Set<MobileTab>(!clipA ? ['tune', 'section'] : needsTwo || !frameTimeline ? ['section'] : [])
+    const disabledTabs = new Set<MobileTab>(!clipA ? ['tune', 'section'] : needsTwo || !sectionTimeline ? ['section'] : [])
     const tab: MobileTab = disabledTabs.has(mobileTab) ? 'clip' : mobileTab
     const rendering = working || saving
     const takeOnScreen = !rendering && showingExport ? selectedTake : null

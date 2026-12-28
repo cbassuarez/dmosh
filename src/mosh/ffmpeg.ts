@@ -1,7 +1,7 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg'
 import { toBlobURL } from '@ffmpeg/util'
 
-// Singleton ffmpeg.wasm instance. We self-host the single-thread core under
+// The main ffmpeg.wasm instance. We self-host the single-thread core under
 // public/ffmpeg so it works offline and under the Pages base path.
 interface WorkerState {
   ff: FFmpeg
@@ -11,9 +11,11 @@ interface WorkerState {
 interface JobScope {
   worker: WorkerState | null
   signal?: AbortSignal
+  preview: boolean
 }
 let currentWorker: WorkerState | null = null
 let activeJob: JobScope | null = null
+let idleEncoder: { ff: FFmpeg; timer: ReturnType<typeof setTimeout> } | undefined
 let coreURLs: Promise<{ coreURL: string; wasmURL: string }> | null = null
 const coreBase = `${import.meta.env.BASE_URL}ffmpeg`
 
@@ -43,7 +45,7 @@ export async function waitForRead<T>(read: Promise<T>, signal: AbortSignal): Pro
   finally { signal.removeEventListener('abort', cancel) }
 }
 
-async function loadCoreURLs(signal?: AbortSignal): Promise<{ coreURL: string; wasmURL: string }> {
+export async function loadCoreURLs(signal?: AbortSignal): Promise<{ coreURL: string; wasmURL: string }> {
   // These two immutable resources can be reused after terminating a worker.
   // Keeping one pair also avoids accumulating new Blob URLs on every edit.
   if (coreURLs) return coreURLs
@@ -72,7 +74,8 @@ export async function withFfmpegJob<T>(
   render: () => Promise<T>,
 ): Promise<T> {
   if (activeJob) throw new Error('A browser render is already running.')
-  const scope: JobScope = { worker: null, signal: options.preview ? options.signal : undefined }
+  if (!options.preview) releaseIdleEncoder()
+  const scope: JobScope = { worker: null, signal: options.preview ? options.signal : undefined, preview: !!options.preview }
   activeJob = scope
   const abort = () => {
     const worker = scope.worker
@@ -107,6 +110,45 @@ export async function withFfmpegJob<T>(
     scope.signal?.removeEventListener('abort', abort)
     if (activeJob === scope) activeJob = null
   }
+}
+
+function releaseIdleEncoder() {
+  if (!idleEncoder) return
+  clearTimeout(idleEncoder.timer)
+  idleEncoder.ff.terminate()
+  idleEncoder = undefined
+}
+
+/** Lease one additional single-thread core to the active preview. Keep the
+ * empty worker warm briefly for slider edits, never across an export. */
+export async function withPreviewEncoder<T>(main: FFmpeg, run: (encoder: FFmpeg) => Promise<T>): Promise<T | undefined> {
+  const scope = activeJob
+  if (!scope?.preview || scope.worker?.ff !== main) return
+  const { signal } = scope
+  signal?.throwIfAborted()
+  const idle = idleEncoder
+  if (idle) clearTimeout(idle.timer)
+  idleEncoder = undefined
+  const ff = idle?.ff ?? new FFmpeg()
+  const stop = () => ff.terminate()
+  signal?.addEventListener('abort', stop, { once: true })
+  try {
+    if (!idle) {
+      const urls = await loadCoreURLs(signal)
+      signal?.throwIfAborted()
+      // An optional worker that fails to load must not stall the preview.
+      const timer = setTimeout(stop, 4000)
+      try { await ff.load(urls) } finally { clearTimeout(timer) }
+    }
+    const result = await run(ff)
+    signal?.throwIfAborted()
+    idleEncoder = { ff, timer: setTimeout(releaseIdleEncoder, 10_000) }
+    return result
+  } catch (error) {
+    if (signal?.aborted) throw abortError()
+    stop()
+    throw error
+  } finally { signal?.removeEventListener('abort', stop) }
 }
 
 /** Load (once per worker generation) and return the shared FFmpeg instance. */

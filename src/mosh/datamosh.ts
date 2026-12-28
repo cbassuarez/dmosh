@@ -8,6 +8,8 @@ import { aviVideoLayout, COMPOSITE_FILES, prepareSelectionComposite, prepareTran
 import { inspectFrameTimeline, type FrameTimeline } from './frameTimeline'
 import { FRAME_ORDINAL_ARGS, FRAME_ORDINAL_FILTER, sectionTiming, sectionVideoArgs } from './sectionTiming'
 import { motionExtractionGraph, motionOffsetFrames } from './motionExtraction'
+import { motionArgs, MOTION_GOP } from './motionStream'
+import { parallelPlan, tryParallelPreview } from './parallelPreview'
 import { attachComparisonNote, attachRenderReference } from './renderArtifacts'
 import { cachedTranscode, storeTranscode, transcodeKey } from './transcodeCache'
 import {
@@ -84,12 +86,12 @@ export const EFFECTS_WITHOUT_INTENSITY: ReadonlySet<MoshEffect> = new Set(['sort
 // (so duplicated/redirected motion accumulates with no resets); transition wants
 // periodic keyframes in B so the Bleed control has something to span.
 const GOP: Record<MoshEffect, number> = {
-  bloom: 9999,
-  bloomBurst: 9999,
-  stutter: 9999,
-  shuffle: 9999,
-  sort: 9999,
-  reverse: 9999,
+  bloom: MOTION_GOP,
+  bloomBurst: MOTION_GOP,
+  stutter: MOTION_GOP,
+  shuffle: MOTION_GOP,
+  sort: MOTION_GOP,
+  reverse: MOTION_GOP,
   transition: 30,
   flow: 12, // unused (flow runs on the GPU engine), present to satisfy the map
   motionExtraction: 1,
@@ -158,23 +160,13 @@ async function transcodeToChunks(
   if (cached) { onProgress?.(1); return cached }
   await ff.writeFile(inName, await fileBytes(file))
   const filter = ordinalClock ? `${vfilter},${FRAME_ORDINAL_FILTER}` : vfilter
-  // Lower quality (higher qscale) is what makes the mosh read: coarse residuals
-  // let the motion vectors dominate so duplicated/redirected motion smears
-  // instead of being corrected back. We deliberately avoid -mbd/-mv4/-trellis —
-  // those sharpen prediction and sand the grit off the datamosh.
   await runExec(
     ff,
     [
       '-i', inName,
       '-an',
       ...(ordinalClock ? FRAME_ORDINAL_ARGS : []),
-      ...(motionOffset === undefined ? [
-        '-vf', filter, '-c:v', 'mpeg4',
-        '-vtag', 'xvid', // broad decoder compatibility for the moshed AVI
-        '-qscale:v', String(qscale),
-        '-g', String(gop),
-        '-bf', '0', // no B-frames — predictable P-frame behaviour
-      ] : [
+      ...(motionOffset === undefined ? motionArgs(filter, gop, qscale) : [
         '-filter_complex', motionExtractionGraph(filter, motionOffset, motionBlackBackground), '-map', '[motion]',
         '-c:v', 'ffv1', '-level', '1', '-g', '1',
       ]),
@@ -214,7 +206,12 @@ async function encodeToMp4(
   composite?: CompositeInputs,
   preview = false,
 ): Promise<Blob> {
+  const plan = preview ? parallelPlan(aviBytes, composite) : undefined
   await ff.writeFile('m.avi', aviBytes)
+  if (plan) {
+    const result = await tryParallelPreview(ff, plan, color, onProgress)
+    if (result) return result
+  }
   const videoName = 'out.mp4'
   await runExec(
     ff,

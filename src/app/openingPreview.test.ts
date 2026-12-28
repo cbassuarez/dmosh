@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { inspectInBackground, openingPlan, openingWindow, type PreparationUpdate } from './openingPreview'
 import { cachePreviewSource } from '../mosh/mediaPreparation'
+import * as motion from '../mosh/motionStream'
 import { inspectSourceTimeline } from '../mosh/sourceFrames'
 import { matchesProxyClock, openingCount } from '../mosh/fastProxy'
 
@@ -28,6 +29,7 @@ beforeEach(() => {
   vi.stubGlobal('Worker', class { constructor() { return worker } })
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.clearAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -55,6 +57,20 @@ it('rejects altered frame boundaries, lost samples and incorrect final durations
   expect(matchesProxyClock({ ...track, timestamps: [0] }, micros, 2)).toBe(false)
   expect(matchesProxyClock({ ...track, endTime: .999 }, micros, 2)).toBe(false)
 })
+it('reports the sample clock without releasing the opening, caching the source or finishing the worker', async () => {
+  const ready = vi.fn(), onSourceTimeline = vi.fn()
+  const controller = new AbortController()
+  const result = inspectInBackground(original, controller.signal, vi.fn(), openingPlan(trim, ready), onSourceTimeline)
+  worker.emit({ sourceTimeline: timeline })
+  expect(onSourceTimeline).toHaveBeenCalledExactlyOnceWith(timeline)
+  expect(ready).not.toHaveBeenCalled()
+  expect(cachePreviewSource).not.toHaveBeenCalled()
+  expect(worker.terminate).not.toHaveBeenCalled()
+  controller.abort()
+  worker.emit({ sourceTimeline: timeline })
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+  expect(onSourceTimeline).toHaveBeenCalledOnce()
+})
 it('publishes the short clip while the same worker continues to the full timeline', async () => {
   const { ready, result } = start()
   worker.emit({ opening: prefix })
@@ -66,6 +82,27 @@ it('publishes the short clip while the same worker continues to the full timelin
   expect(cachePreviewSource).toHaveBeenLastCalledWith(original, source)
   expect(worker.terminate).toHaveBeenCalledOnce()
   expect(vi.getTimerCount()).toBe(0)
+})
+it('discards partial motion packets after device loss and caches only the completed retry', async () => {
+  const old = { stop: vi.fn(), push: vi.fn(), finish: vi.fn() }
+  const bytes = new Uint8Array([2])
+  const retry = { stop: vi.fn(), push: vi.fn(), finish: vi.fn().mockResolvedValue(bytes) }
+  const cacheMotionStream = vi.spyOn(motion, 'cacheMotionStream').mockImplementation(() => {})
+  vi.spyOn(motion, 'startMotionStream').mockReturnValueOnce(old).mockReturnValueOnce(retry)
+  const { result, ready } = start()
+  worker.emit({ opening: prefix })
+  worker.emit({ fragment: new Uint8Array([1]) })
+  worker.emit({ resetStream: true })
+  expect(old.stop).toHaveBeenCalledOnce()
+  worker.emit({ opening: prefix })
+  worker.emit({ fragment: bytes })
+  worker.emit({ timeline, source, streamed: true })
+  await expect(result).resolves.toBe(timeline)
+  expect(ready).toHaveBeenCalledOnce()
+  expect(old.push).toHaveBeenCalledOnce()
+  expect(old.finish).not.toHaveBeenCalled()
+  expect(retry.push).toHaveBeenCalledExactlyOnceWith(bytes)
+  expect(cacheMotionStream).toHaveBeenCalledExactlyOnceWith(source.file, timeline, bytes)
 })
 it('defers the heavier fallback until the opening finishes', async () => {
   const { plan, ready, result } = start()
@@ -112,4 +149,26 @@ it('cancels an oversized clip before it enters the shared queue', async () => {
   controller.abort()
   await expect(result).rejects.toMatchObject({ name: 'AbortError' })
   expect(inspectSourceTimeline).not.toHaveBeenCalled()
+})
+
+it('does not hold the verified timeline for a converter that has not started', async () => {
+  const { result } = start()
+  worker.emit({ fragment: new Uint8Array([1, 2]) })
+  worker.emit({ timeline, source, streamed: true })
+  await expect(result).resolves.toBe(timeline)
+  expect(cachePreviewSource).toHaveBeenLastCalledWith(original, source)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('ignores both the optional motion stream and the proxy when cancelled at the full handoff', async () => {
+  const { controller, result } = start()
+  const cached = vi.mocked(cachePreviewSource)
+  cached.mockClear()
+  worker.emit({ fragment: new Uint8Array([1]) })
+  worker.emit({ timeline, source, streamed: true })
+  controller.abort()
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' })
+  expect(cached).not.toHaveBeenCalled()
+  expect(worker.terminate).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
 })

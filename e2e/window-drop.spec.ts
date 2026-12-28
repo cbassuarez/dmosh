@@ -219,6 +219,10 @@ test('transition drops fill B once, preserve A and ask before replacing either p
   await cancel(page)
   await expect(source(page, a)).toBeVisible()
   await expect(source(page, b)).toBeVisible()
+  await expect(page.getByRole('slider', { name: 'Removal window' })).toHaveValue('25')
   const preview = page.locator('[data-preview-pair]:not([aria-hidden]) .preview-comparison-result')
-  await expect(preview).toHaveJSProperty('duration', 5, validation)
+  // A has 38 frames. The first 25% of B's 84 frames contains only the cut I-frame.
+  // WebKit reports the MP4 duration rounded to the nearest millisecond.
+  await expect.poll(() => preview.evaluate((v: HTMLVideoElement) => v.duration), validation)
+    .toBeCloseTo((38 + 84 - 1) / 24, 3)
 })

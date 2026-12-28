@@ -3,13 +3,13 @@ import { fileURLToPath } from 'node:url'
 
 // The fixture is 90 frames at 30 fps: one I-frame and 89 P-frames. The
 // expected lengths follow the effect definitions, not the app's own output:
-//   bloom at its default 4× adds 3 copies per P-frame: 90 + 89·3 = 357
-//   stutter (every 5th P-frame, 4 extra copies):        90 + 18·4 = 162
-//   bloomBurst (default 37 repeats of one frame):         90 + 37 = 127
+//   bloom at 2× adds one copy per P-frame:                 90 + 89 = 179
+//   stutter (every 12th P-frame, 4 extra copies):         90 + 8·4 = 122
+//   bloomBurst (16 repeats of one frame):                  90 + 16 = 106
 //   shuffle / reverse / sort reorder without adding:              90
 const FIXTURE = fileURLToPath(new URL('./fixtures/testsrc-3s.mp4', import.meta.url))
 const FPS = 30
-const FRAMES = { bloom: 357, stutter: 162, bloomBurst: 127, shuffle: 90, reverse: 90, sort: 90 } as const
+const FRAMES = { bloom: 179, stutter: 122, bloomBurst: 106, shuffle: 90, reverse: 90, sort: 90 } as const
 type Effect = keyof typeof FRAMES
 const EFFECTS = Object.keys(FRAMES) as Effect[]
 const BLANK = '–:––.–– / –:––.––'
@@ -152,7 +152,7 @@ test('the Original and the preview play in lockstep at normal speed', async ({ p
   const last = await snapshot(page)
   const elapsed = (Date.now() - started) / 1000
   const advanced = last.videos[1].time - first.videos[1].time
-  // The clip is 11.9 s, so a 1.5 s window never wraps.
+  // The clip is nearly 6 s, so a 1.5 s window never wraps.
   expect(advanced / elapsed).toBeGreaterThan(0.8)
   expect(advanced / elapsed).toBeLessThan(1.2)
   expect(worstDrift).toBeLessThan(0.1)
@@ -192,6 +192,6 @@ test('20 randomized effect-switch sequences settle on an identical result', asyn
     const state = await settle(page, 'bloom', violations)
     outcomes.add(`${state.clock.split(' / ')[1]} · ${await previewFrames(page)} frames`)
   }
-  expect([...outcomes]).toEqual(['0:11.90 · 357 frames'])
+  expect([...outcomes]).toEqual(['0:05.97 · 179 frames'])
   expect(violations).toEqual([])
 })

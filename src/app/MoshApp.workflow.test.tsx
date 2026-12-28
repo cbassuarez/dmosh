@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MoshApp from './MoshApp'
 import type { EffectMask, FrameInterval } from '../mosh/selection'
 import type { PreviewLifecycle } from './EffectPreview'
+import type { PreparationUpdate } from './openingPreview'
 
 const mocks = vi.hoisted(() => ({
   process: vi.fn(), inspect: vi.fn(), preview: vi.fn(), invoke: vi.fn(),
@@ -177,6 +178,100 @@ describe('two-clip transition example', () => {
   })
 })
 
+describe('early Section editing', () => {
+  const clock = { timestamps: [0, 0.2, 1.1, 3.7, 7.4, 11.3], endTime: 13, width: 360, height: 200 }
+  const source = { file: new File(['proxy'], 'proxy.mp4'), hasAudio: false, color: null }
+  async function begin() {
+    const worker = {
+      postMessage: vi.fn(), terminate: vi.fn(),
+      onmessage: null as null | ((event: { data: PreparationUpdate }) => void),
+    }
+    vi.stubGlobal('Worker', class { constructor() { return worker } })
+    mocks.inspect.mockResolvedValueOnce({ ...sourceInfo, duration: 13, fps: 60 })
+    render(<MoshApp />)
+    const file = new File(['input'], 'long.mp4', { type: 'video/mp4' })
+    Object.defineProperty(file, 'size', { value: 5 * 1024 * 1024 })
+    dropFile(file)
+    await waitFor(() => expect(worker.postMessage).toHaveBeenCalledOnce())
+    const emit = async (data: PreparationUpdate) => { await act(async () => { worker.onmessage?.({ data }) }) }
+    await emit({ sourceTimeline: clock })
+    return { worker, emit }
+  }
+
+  it('accepts edits before the opening and uses them exactly once the verified timeline arrives', async () => {
+    const { worker, emit } = await begin()
+    const download = screen.getByRole('button', { name: 'Download' }) as HTMLButtonElement
+    const mask = screen.getByRole('button', { name: 'Mask effect' })
+    fireEvent.change(screen.getByLabelText('Section in'), { target: { value: '2' } })
+    await emit({ opening: source })
+    await emit({ phase: 'Preparing clip', progress: 0.38 })
+    fireEvent.click(screen.getByLabelText('Invert section'))
+    fireEvent.change(screen.getByLabelText('Section out'), { target: { value: '5' } })
+    fireEvent.click(screen.getByLabelText('Trim export to selection'))
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('38')
+    expect(download.disabled).toBe(true)
+    expect(mask.getAttribute('aria-disabled')).toBe('true')
+    expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({
+      enabled: false, preparingSource: true, seekTime: 7.4, frameRange: undefined, opening: undefined,
+    })
+    expect(worker.terminate).not.toHaveBeenCalled()
+    expect(worker.postMessage).toHaveBeenCalledOnce()
+    await emit({ timeline: clock, source })
+    expect(mocks.timeline).not.toHaveBeenCalled()
+    expect(worker.terminate).toHaveBeenCalledOnce()
+    expect(download.disabled).toBe(false)
+    expect(mask.getAttribute('aria-disabled')).toBe('false')
+    const recipe = { frameRange: { in: 2, out: 5, invert: true }, trimToFrameRange: true }
+    expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({ ...recipe, enabled: true, sectionStart: 1.1 })
+    await downloadBrowser()
+    expect(mocks.process.mock.lastCall?.[1]).toMatchObject(recipe)
+  })
+
+  it('offers Section on a phone and clamps the out point to a shorter fallback clock', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('max-width: 767px'), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }))
+    const { worker, emit } = await begin()
+    fireEvent.click(screen.getByRole('button', { name: 'Section' }))
+    fireEvent.change(screen.getByLabelText('Section in'), { target: { value: '1' } })
+    fireEvent.change(screen.getByLabelText('Section out'), { target: { value: '5' } })
+    await emit({ fallback: true })
+    expect(worker.postMessage).toHaveBeenLastCalledWith('resume')
+    await emit({ timeline: { ...clock, timestamps: [0, 1, 2, 4], startTime: 0.25 }, source })
+    expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({ frameRange: { in: 1, out: 4 }, seekTime: 4.25 })
+    expect((screen.getByLabelText('Section out') as HTMLInputElement).value).toBe('4')
+  })
+
+  it('discards an interval entirely beyond the final timeline and never trims to stale bounds', async () => {
+    const { emit } = await begin()
+    fireEvent.change(screen.getByLabelText('Section in'), { target: { value: '4' } })
+    fireEvent.click(screen.getByLabelText('Trim export to selection'))
+    await emit({ timeline: { ...clock, timestamps: [0, 1, 2] }, source })
+    expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({
+      frameRange: { in: 0, out: 3 }, seekTime: undefined, trimToFrameRange: false,
+    })
+    fireEvent.change(screen.getByLabelText('Section in'), { target: { value: '1' } })
+    expect(mocks.preview.mock.lastCall?.[0].trimToFrameRange).toBe(false)
+  })
+
+  it('keeps a failed selection gated until retry verifies the source and retains an edit through the end', async () => {
+    const { worker, emit } = await begin()
+    fireEvent.change(screen.getByLabelText('Section in'), { target: { value: '3' } })
+    fireEvent.click(screen.getByLabelText('Trim export to selection'))
+    await emit({ error: 'No decoded timestamps', name: 'Error' })
+    const download = screen.getByRole('button', { name: 'Download' }) as HTMLButtonElement
+    expect(download.disabled).toBe(true)
+    expect(mocks.preview.mock.lastCall?.[0].enabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Mask effect' }).getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(worker.postMessage).toHaveBeenCalledTimes(2)
+    await emit({ timeline: { ...clock, timestamps: [...clock.timestamps, 12.7] }, source })
+    expect(download.disabled).toBe(false)
+    await downloadBrowser()
+    expect(mocks.process.mock.lastCall?.[1]).toMatchObject({ frameRange: { in: 3, out: 7 }, trimToFrameRange: true })
+  })
+})
+
 describe('phone footage workflow state', () => {
   it.each(['web', 'desktop'])('shows processing progress and the appropriate desktop callout on %s', async (platform) => {
     if (platform === 'desktop') Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true })
@@ -298,16 +393,16 @@ describe('phone footage workflow state', () => {
   it('keeps a preferred take, compares both actual URLs, and downloads the selected take', async () => {
     render(<MoshApp />)
     await importPhone()
+    expect(mocks.preview.mock.lastCall?.[0]).toMatchObject({ effect: 'bloom', intensity: 0, compression: 8 })
     const first = await downloadBrowser()
     fireEvent.click(screen.getByRole('button', { name: 'keep current' }))
     expect(screen.getByRole('button', { name: 'kept' }).hasAttribute('disabled')).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: 'P-frame shuffle' }))
-    fireEvent.change(screen.getByRole('slider', { name: 'Shuffle group size' }), { target: { value: '6' } })
     const second = await downloadBrowser()
     expect(second.url).not.toBe(first.url)
     expect(second.filename).toBe('dmosh-shuffle-take-2.mp4')
-    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'bloom', intensity: 2 / 3, compression: 8, comparison: false })
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'bloom', intensity: 0, compression: 8, comparison: false })
     expect(mocks.process.mock.calls[1][1]).toMatchObject({ effect: 'shuffle', intensity: 2 / 7, compression: 8 })
     expect(Object.isFrozen(mocks.process.mock.calls[0][1])).toBe(true)
 
@@ -458,22 +553,22 @@ describe('phone footage workflow state', () => {
     render(<MoshApp />)
     expect(screen.queryByRole('slider', { name: 'Amount' })).toBeNull()
     const repetition = screen.getByRole('slider', { name: 'Frame repetition' }) as HTMLInputElement
-    expect([repetition.min, repetition.max, repetition.step, repetition.value]).toEqual(['2', '5', '1', '4'])
+    expect([repetition.min, repetition.max, repetition.step, repetition.value]).toEqual(['2', '5', '1', '2'])
     fireEvent.change(repetition, { target: { value: '3' } })
     const compressionSection = screen.getByText('Codec compression', { selector: 'summary' })
     fireEvent.click(compressionSection)
     const compressionSlider = document.querySelector('input[aria-label="Codec compression"]')!
     fireEvent.change(compressionSlider, { target: { value: '6' } })
     fireEvent.click(screen.getByRole('button', { name: 'P-frame shuffle' }))
-    expect((screen.getByRole('slider', { name: 'Shuffle group size' }) as HTMLInputElement).value).toBe('3')
-    fireEvent.change(screen.getByRole('slider', { name: 'Shuffle group size' }), { target: { value: '6' } })
+    expect((screen.getByRole('slider', { name: 'Shuffle group size' }) as HTMLInputElement).value).toBe('6')
+    fireEvent.change(screen.getByRole('slider', { name: 'Shuffle group size' }), { target: { value: '3' } })
     fireEvent.click(screen.getByRole('button', { name: 'P-frame duplication' }))
     expect((screen.getByRole('slider', { name: 'Frame repetition' }) as HTMLInputElement).value).toBe('3')
     fireEvent.click(screen.getByRole('button', { name: 'P-frame shuffle' }))
-    expect((screen.getByRole('slider', { name: 'Shuffle group size' }) as HTMLInputElement).value).toBe('6')
+    expect((screen.getByRole('slider', { name: 'Shuffle group size' }) as HTMLInputElement).value).toBe('3')
     await importPhone()
     await downloadBrowser()
-    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'shuffle', intensity: 2 / 7, compression: 6 })
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'shuffle', intensity: 5 / 7, compression: 6 })
     fireEvent.click(screen.getByRole('button', { name: 'Residual sort' }))
     await downloadBrowser()
     expect(mocks.process.mock.calls[1][1]).toMatchObject({ effect: 'sort', compression: 6 })
@@ -536,6 +631,7 @@ describe('phone footage workflow state', () => {
     render(<MoshApp />)
     await importPhone()
     fireEvent.click(screen.getByRole('button', { name: 'I-frame removal' }))
+    expect((screen.getByRole('slider', { name: 'Removal window' }) as HTMLInputElement).valueAsNumber).toBe(25)
     const action = () => screen.getByRole('button', { name: 'Download' }) as HTMLButtonElement
     expect(action().disabled).toBe(true)
     const picker = screen.getByLabelText('Browse clip B')
@@ -543,6 +639,7 @@ describe('phone footage workflow state', () => {
     fireEvent.change(picker, { target: { files: [clipB] } })
     expect(mocks.process).not.toHaveBeenCalled()
     const first = await downloadBrowser()
+    expect(mocks.process.mock.calls[0][1]).toMatchObject({ effect: 'transition', intensity: 0.25 })
     fireEvent.click(screen.getByRole('button', { name: 'Back to preview' }))
     expect(await downloadBrowser()).toEqual(first)
     const replacement = new File(['take two'], 'b.mp4', { type: 'video/mp4' })

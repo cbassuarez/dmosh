@@ -54,6 +54,7 @@
     "@typescript-eslint/eslint-plugin": "^6.21.0",
     "@typescript-eslint/parser": "^6.21.0",
     "@vitejs/plugin-react": "^4.7.0",
+    "@webgpu/types": "^0.1.74",
     "autoprefixer": "^10.4.22",
     "eslint": "^8.56.0",
     "eslint-plugin-react-hooks": "^4.6.0",

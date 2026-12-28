@@ -10,7 +10,12 @@ self.onmessage = async ({ data: { file, end } }: MessageEvent<{ file: File; end?
     report({ phase: 'Preparing clip' })
     try {
       const fast = await fastProxy(file, new AbortController().signal, progress => report({ phase: 'Preparing clip', progress }),
-        end ? { end, ready: opening => report({ opening }) } : undefined)
+        end ? {
+          end, ready: opening => report({ opening }),
+          timeline: sourceTimeline => report({ sourceTimeline }),
+          resetStream: () => report({ resetStream: true }),
+          fragment: fragment => self.postMessage({ fragment }, { transfer: [fragment.buffer] }),
+        } : undefined)
       if (fast) {
         report(fast)
         return

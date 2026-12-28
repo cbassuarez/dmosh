@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MoshEffect } from '../mosh/datamosh'
 import type { AviChunk } from '../mosh/avi'
 import { bloom, bloomBurst, shuffle, stutter, transition } from '../mosh/ops'
-import { DEFAULT_EFFECT_VALUES, describeEffectControl, effectControlDescription, fromIntensity, getEffectControl, normalizeEffectValue, toIntensity } from './effectControls'
+import { DEFAULT_EFFECT_VALUES, describeEffectControl, effectControlDescription, effectDemoDetent, fromIntensity, getEffectControl, normalizeEffectValue, toIntensity } from './effectControls'
 
 function frame(kind: 'I' | 'P', bytes = 4): AviChunk {
   const data = new Uint8Array(5 + bytes)
@@ -12,9 +12,17 @@ function frame(kind: 'I' | 'P', bytes = 4): AviChunk {
 const effects: MoshEffect[] = ['bloom', 'bloomBurst', 'stutter', 'shuffle', 'flow', 'transition']
 
 describe('effect controls in engine units', () => {
-  it('preserves the operations selected by the old70 default', () => {
-    for (const effect of effects) expect(fromIntensity(effect, 0.7)).toBe(DEFAULT_EFFECT_VALUES[effect])
-    expect(DEFAULT_EFFECT_VALUES).toMatchObject({ bloom: 4, bloomBurst: 37, stutter: 5, shuffle: 3, flow: 4.3, transition: 70 })
+  it('starts each adjustable effect at a gentler setting with an exact demo', () => {
+    expect(DEFAULT_EFFECT_VALUES).toMatchObject({ bloom: 2, bloomBurst: 16, stutter: 12, shuffle: 6, flow: 2.8, transition: 25, motionExtraction: 2 })
+    for (const effect of [...effects, 'motionExtraction' as const]) {
+      const value = DEFAULT_EFFECT_VALUES[effect]
+      expect(effectDemoDetent(effect, value)).toBe(value)
+      expect(toIntensity(effect, value)).toBeLessThan(toIntensity(effect, fromIntensity(effect))!)
+    }
+  })
+
+  it('preserves the controls recorded by the previous 70% recipe', () => {
+    expect(effects.map(effect => fromIntensity(effect, 0.7))).toEqual([4, 37, 5, 3, 4.3, 70])
   })
 
   it.each([...effects, 'motionExtraction'] as MoshEffect[])('%s has one real detent per representable unit and roundtrips each one', (effect) => {
@@ -30,9 +38,8 @@ describe('effect controls in engine units', () => {
     }
   })
 
-  it('defaults motion extraction to four frames and labels useful offsets', () => {
+  it('keeps the four-frame fallback for legacy motion recipes and labels useful offsets', () => {
     expect(fromIntensity('motionExtraction')).toBe(4)
-    expect(DEFAULT_EFFECT_VALUES.motionExtraction).toBe(4)
     expect(getEffectControl('motionExtraction')?.ticks.filter((tick) => tick.label).map((tick) => tick.value)).toEqual([1, 2, 4, 8, 12])
     expect(describeEffectControl('motionExtraction', 8)).toBe('8-frame offset')
   })
@@ -126,6 +133,6 @@ describe('effect controls in engine units', () => {
     expect(normalizeEffectValue('flow', 4.26)).toBe(4.3)
     expect(normalizeEffectValue('flow', 100)).toBe(5.8)
     expect(normalizeEffectValue('bloomBurst', -10)).toBe(8)
-    expect(normalizeEffectValue('stutter', Number.NaN)).toBe(5)
+    expect(normalizeEffectValue('stutter', Number.NaN)).toBe(DEFAULT_EFFECT_VALUES.stutter)
   })
 })
